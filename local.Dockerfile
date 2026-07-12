@@ -1,4 +1,4 @@
-FROM lukemathwalker/cargo-chef:latest-rust-1.90-slim-trixie AS chef
+FROM lukemathwalker/cargo-chef:latest-rust-1.97-slim-trixie AS chef
 WORKDIR /app
 
 FROM chef AS rust-planner
@@ -12,7 +12,7 @@ COPY . .
 RUN cargo build --release && \
     cp target/release/suwen suwen-backend
 
-FROM oven/bun:1.3.1-slim AS bun-builder
+FROM oven/bun:1.3.14-slim AS bun-builder
 WORKDIR /app
 COPY suwen-ui/package.json suwen-ui/bun.lock ./
 RUN bun install
@@ -21,7 +21,7 @@ RUN bun --bun run build
 
 FROM debian:trixie-slim
 WORKDIR /app
-RUN apt update && apt install -y wget && \
+RUN apt update && apt install -y wget webp && \
     wget -c https://github.com/nicolas-van/multirun/releases/download/1.1.3/multirun-x86_64-linux-gnu-1.1.3.tar.gz -O - | tar -xz && \
     mv multirun /bin && \
     apt remove -y wget && apt autoremove -y && apt clean && rm -rf /var/lib/apt/lists/*
