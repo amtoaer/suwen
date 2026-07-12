@@ -12,17 +12,17 @@
 
 <article class="max-w-4xl mx-auto">
 	<Carousel
-		class="relative mb-5 group rounded-md overflow-hidden"
+		class="relative mb-5 h-[40vh] group rounded-md overflow-hidden [&>[data-slot=carousel-content]]:h-full"
 		opts={{
 			align: 'start',
 			loop: true
 		}}
 	>
 		<CarouselPrevious class="top-1/2 left-4 z-10" />
-		<CarouselContent>
+		<CarouselContent class="h-full">
 			{#each coverImages as image (image)}
-				<CarouselItem>
-					<img fetchpriority="high" src={image} alt={title} class="object-cover size-full" />
+				<CarouselItem class="h-full">
+					<img fetchpriority="high" src={image} alt={title} class="object-contain size-full" />
 				</CarouselItem>
 			{/each}
 		</CarouselContent>
