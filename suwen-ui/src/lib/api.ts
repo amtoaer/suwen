@@ -1,58 +1,56 @@
+import { getRequestEvent } from '@solidjs/web';
 import type { ApiResponse } from './type';
 
-export async function rawRequest(
-	fetch: typeof window.fetch,
-	url: string,
-	options?: {
-		method?: string;
-		json?: unknown;
-		query?: Record<string, string>;
-		headers?: Record<string, string>;
-		[key: string]: unknown;
+export class ApiError extends Error {
+	constructor(readonly status: number) {
+		super(`API error ${status}`);
 	}
-): Promise<Response> {
-	let requestUrl = url;
-	const requestOptions: RequestInit = {
-		method: options?.method || 'GET',
-		headers: {
-			'Content-Type': 'application/json',
-			...options?.headers
-		}
-	};
-	if (options?.query) {
-		const searchParams = new URLSearchParams(options.query);
-		requestUrl += `?${searchParams.toString()}`;
-	}
-	if (options?.json) {
-		requestOptions.body = JSON.stringify(options.json);
-	}
-	Object.assign(requestOptions, options, {
-		method: requestOptions.method,
-		headers: requestOptions.headers
+}
+
+type Options = {
+	method?: 'POST' | 'DELETE';
+	json?: unknown;
+	timeout?: number;
+	personalized?: boolean;
+};
+
+export async function request<T>(path: `/api/${string}`, options: Options = {}): Promise<T> {
+	// A cookie triggers an identity lookup in Axum even for public resources.
+	const personalized = options.method !== undefined || options.personalized || path === '/api/me';
+	const event = import.meta.env.SSR && personalized ? getRequestEvent() : undefined;
+	const headers = new Headers();
+	const cookie = event?.request.headers.get('cookie');
+	if (cookie) headers.set('cookie', cookie);
+	if (options.json !== undefined) headers.set('content-type', 'application/json');
+
+	// Use the configured backend, never the incoming Host, for credentialed SSR requests.
+	const url = import.meta.env.SSR ? (process.env.ORIGIN || 'http://localhost:4545') + path : path;
+	const response = await fetch(url, {
+		method: options.method ?? 'GET',
+		body: JSON.stringify(options.json),
+		headers,
+		credentials: personalized ? 'same-origin' : 'omit',
+		redirect: 'error',
+		signal: AbortSignal.timeout(options.timeout ?? 10000)
 	});
-	const response = await fetch(requestUrl, requestOptions);
-	return response;
+	if (event && path === '/api/me') {
+		event.locals.cookies.push(...response.headers.getSetCookie());
+	}
+	if (!response.ok) throw new ApiError(response.status);
+	const result: ApiResponse<T> = await response.json();
+	if (result.statusCode >= 400 || result.data === undefined) {
+		throw new ApiError(result.statusCode >= 400 ? result.statusCode : 502);
+	}
+	return result.data;
 }
 
-export async function request<T>(
-	fetch: typeof window.fetch,
-	requestUrl: string,
-	options?: {
-		method?: string;
-		json?: unknown;
-		query?: Record<string, string>;
-		headers?: Record<string, string>;
-		[key: string]: unknown;
-	}
-): Promise<T> {
-	const response = await rawRequest(fetch, requestUrl, options);
-	return await extractApiResponse<T>(response);
-}
+// A serializable result keeps HTTP status codes intact across hydration.
+export type Result<T> = { data: T; status?: never } | { status: number; data?: never };
 
-export async function extractApiResponse<T>(response: Response): Promise<T> {
-	const apiResponse: ApiResponse<T> = await response.json();
-	if (apiResponse.statusCode >= 400 || apiResponse.data === undefined) {
-		throw new Error(apiResponse.message || `API Error: ${apiResponse.statusCode}`);
+export async function load<T>(promise: Promise<T>): Promise<Result<T>> {
+	try {
+		return { data: await promise };
+	} catch (error) {
+		return { status: error instanceof ApiError ? error.status : 503 };
 	}
-	return apiResponse.data;
 }
