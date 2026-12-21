@@ -12,12 +12,13 @@ COPY . .
 RUN cargo build --release && \
     cp target/release/suwen suwen-backend
 
-FROM oven/bun:1.3.14-slim AS bun-builder
+FROM oven/bun:1.5.0-slim AS bun-builder
 WORKDIR /app
 COPY suwen-ui/package.json suwen-ui/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY suwen-ui/ ./
-RUN bun --bun run build
+RUN bun --bun run build && \
+    bun compile ./dist/server/node.js --asset dist/client --trim --outfile suwen-frontend
 
 FROM debian:trixie-slim
 WORKDIR /app
@@ -33,8 +34,7 @@ ENV LANG=zh_CN.UTF-8 \
     BACKEND_PORT=4545 \
     HOME=/app
 COPY --from=rust-builder /app/suwen-backend suwen-backend
-COPY --from=bun-builder /app/dist suwen-frontend
-COPY --from=bun-builder /usr/local/bin/bun bun
+COPY --from=bun-builder /app/suwen-frontend suwen-frontend
 RUN chmod -R 777 /app
 EXPOSE 4545
-CMD ["/usr/bin/multirun", "--", "/app/bun /app/suwen-frontend/server/node.js", "/app/suwen-backend"]
+CMD ["/usr/bin/multirun", "--", "/app/suwen-frontend", "/app/suwen-backend"]

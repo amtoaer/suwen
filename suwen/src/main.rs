@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use anyhow::{Result, bail};
 use axum::Extension;
+use axum::serve::ListenerExt;
 use clap::{Parser, Subcommand};
 use suwen_api::db;
 use suwen_config::CONFIG;
@@ -55,7 +56,11 @@ async fn serve() -> Result<()> {
     let sqlite_connection = init().await?;
     let router = suwen_api::router().layer(Extension(sqlite_connection.clone()));
     let bind_address = format!("0.0.0.0:{}", BACKEND_PORT.as_str());
-    let listener = tokio::net::TcpListener::bind(&bind_address).await?;
+    let listener = tokio::net::TcpListener::bind(&bind_address).await?.tap_io(|stream| {
+        if let Err(e) = stream.set_nodelay(true) {
+            warn!("Failed to enable TCP_NODELAY: {}", e);
+        }
+    });
     let (db_sender, mut db_receiver) = mpsc::unbounded_channel();
 
     if let Some(markdown_path) = &CONFIG.markdown_path {
