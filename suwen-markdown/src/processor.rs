@@ -141,7 +141,8 @@ impl MarkdownProcessor {
             Ok((data, ext))
         }?;
         let hash = Self::hash_binary_data(&data);
-        let (data, ext) = if ["jpg", "jpeg", "png", "webp"].contains(&ext.as_str()) {
+        // mime_guess 为远程 image/jpeg 返回的首个扩展名是 jfif。
+        let (data, ext) = if matches!(ext.as_str(), "jpg" | "jpeg" | "jfif" | "jpe" | "png") {
             if let Ok(webp_data) = Self::convert_to_webp(&data).await {
                 (webp_data, "webp".to_owned())
             } else {
@@ -180,6 +181,9 @@ impl MarkdownProcessor {
                 "-mt",
                 "-q",
                 "80",
+                "-m",
+                "2",
+                "-quiet",
                 "-metadata",
                 "all",
                 "-o",
@@ -218,10 +222,11 @@ impl MarkdownProcessor {
 
     async fn upload_file(&self, key: &str, content: Vec<u8>) -> Result<()> {
         let content_type = match key.rsplit_once('.').map(|(_, ext)| ext.to_lowercase()).as_deref() {
-            Some("jpg") | Some("jpeg") => "image/jpeg",
+            Some("jpg" | "jpeg" | "jfif" | "jpe") => "image/jpeg",
             Some("png") => "image/png",
             Some("gif") => "image/gif",
             Some("webp") => "image/webp",
+            Some("avif") => "image/avif",
             Some("svg") => "image/svg+xml",
             Some("ico") => "image/x-icon",
             Some("mp4") => "video/mp4",
