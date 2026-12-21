@@ -15,71 +15,34 @@ Suwen（素文）是一个类 xLog 风格的个人博客系统，旨在提供一
 
 # 技术栈
 
-+ 前端使用 SolidJS 2、TypeScript、Vite 8 和 Tailwind CSS 4，使用 Bun 运行 SSR 服务。
-+ 后端使用 Rust、Axum、SeaORM 和 SQLite。
++ 前端：SolidJS 2、Tailwind CSS
++ 后端：Rust、Axum、Sea-ORM
 
 # 项目设计
 
-Axum 是统一的 HTTP 入口。它直接处理 `/api/*`、`/uploads/*`、`/feed` 和 `/sitemap.xml`，将其他请求转发到前端服务。
+~~其实也没什么设计，怎么好玩怎么来了~~
 
-Solid 使用 `@solidjs/vite-plugin` 的原生编译器和 SSR 模式。首次访问时，前端服务调用 Rust API，返回包含正文和页面元数据的完整 HTML。浏览器接管页面后，站内导航会预加载页面代码和数据。阅读量只在进入文章后上报，点赞和评论直接请求同源 API。
+项目整体采用前后端分离的架构，前端使用 SolidJS，后端使用 Rust。两者**紧密集成，作为整体对外提供服务**。
 
-```text
-浏览器 ──→ Axum :4545 ──→ Bun + Solid SSR :5545
-             ↑                    │
-             └────── Rust API ────┘
+项目 Rust 侧实现 API 层提供数据服务，并同时充当网关作为 HTTP 服务器的主入口。SolidJS 侧采用混合渲染，专门处理用户界面和交互逻辑，其中首屏使用服务端渲染（SSR）方便 SEO，后续动态组件的交互（如点赞、评论）使用客户端渲染（CSR）直接调用 API 完成。
+
+由于使用了 SolidJS 的 SSR，项目需要额外引入一个 JavaScript Runtime 提供支持，该项目使用 Bun。
+
+用户请求首先会到达 Rust 端，对于 Sitemap、RSS 等无样式页面或由 CSR 发起的 API 请求，Rust 侧会直接处理并返回数据。未匹配的其它请求会反向代理到 SolidJS 侧，由 Bun 进行处理。Bun 侧 SSR 同样会在服务端调用 Rust API 获取数据，渲染页面并返回给客户端。
+
+总体来说，对于 SSR，请求路径为：
+
+```
+客户 -> 网关（Rust） -> 渲染服务（SolidJS + Bun） -> 数据服务（Rust）
 ```
 
-## 本地运行
+对于 CSR，请求路径为：
 
-在仓库根目录启动后端。首次运行会创建站点和 SQLite 数据库。
-
-```sh
-cargo run --locked -- serve
+```
+客户 -> 网关（Rust） -> 数据服务（Rust）
 ```
 
-在另一个终端启动前端，使用与 Docker 构建一致的 Bun 1.3.14。
-
-```sh
-cd suwen-ui
-bun install --frozen-lockfile
-bun --bun run dev
-```
-
-浏览器访问 [本地站点](http://localhost:4545)。开发时也可以直连 [Vite](http://localhost:5545) 使用热更新，Vite 会代理 Rust 处理的路径。
-
-| 变量 | 默认值 | 用途 |
-| --- | --- | --- |
-| `BACKEND_PORT` | `4545` | Axum 的监听端口 |
-| `FRONTEND_ORIGIN` | `http://localhost:5545` | Axum 反向代理的目标 |
-| `ORIGIN` | `http://localhost:4545` | SSR 请求和开发代理访问 Rust 的内部地址 |
-| `PORT` | `5545` | `bun run start` 的监听端口 |
-| `VITE_IMAGE_CDN` | `https://amto.cc` | 构建时设置远程缩略图的 CDN 前缀，设为空字符串使用原图。本地上传图片直接访问原地址 |
-
-SSR 查询当前访客和点赞状态时会将 Cookie 转发给 `ORIGIN`，请将它配置为可信的 Rust 服务地址。公开内容请求不携带 Cookie。渲染后的页面包含访客信息，响应使用 `private, no-store`。带内容哈希的脚本和样式可长期缓存。
-
-## 构建和验证
-
-在 `suwen-ui` 目录中运行以下命令。生产环境由 Bun 运行 `dist/server/node.js`，它会同时提供 `dist/client` 静态资源。部署时保留整个 `dist` 目录，并让浏览器通过 Axum 入口访问。
-
-```sh
-bun run lint
-bun --bun run build
-bun run start
-```
-
-端到端测试需要 Node.js 22.12+ 和 Chromium。在仓库根目录运行以下命令。测试会启动真实的 Rust 服务和生产版前端，使用临时配置、SQLite 数据库和上传目录，占用端口 14545 和 15545。也可以用 `SUWEN_BIN` 指向已经编译好的后端。
-
-```sh
-cargo build --locked --bin suwen
-cd suwen-ui
-bunx playwright install chromium
-bun run test:e2e
-```
-
-若本机使用 GCC 16，编译 `arborium-perl` 的 C 代码遇到兼容性错误，可以在运行 Cargo 命令前执行 `export CFLAGS=-std=gnu17`。
-
-在仓库根目录执行 `docker build -f local.Dockerfile -t suwen .` 可以构建包含前后端的镜像。容器对外提供 4545 端口。
+从某种意义上来说，SolidJS 在项目中充当了一个高级的模板引擎。
 
 # 截图
 
@@ -94,8 +57,7 @@ bun run test:e2e
 + [x] 后端建表并实现基础信息、文章、图文的读取，和前端联调通过
 + [x] 一键导入 xLog 的文章和图文
 + [x] Rust 侧驱动的 Markdown 预渲染、目录生成与语法高亮，最小化前端工作
-+ [x] Axum 作为统一入口，反向代理至 Solid SSR 服务
-+ [x] 匿名访客点赞、评论、回复、删除自己的评论和阅读量统计
++ [x] Rust Axum 作为统一入口，反向代理至 SolidJS 前端
 + [x] 支持为文章生成 AI 摘要，支持 RSS 订阅
 + [x] 构建 Docker 镜像
 
@@ -103,6 +65,6 @@ bun run test:e2e
 
 + [ ] GitHub 风格的拓展 blockquote 支持
 + [ ] 自动翻译文章到多语言，并在 Sitemap、Html 头添加相应信息
-+ [ ] 完善用户注册与登录
++ [ ] 添加鉴权以支持用户系统，并围绕用户实现站点交互（点赞、评论、阅读量）
 + [ ] 添加交互通知提醒，用户可以自行配置提示方式，例如邮箱、WebHook 等
 + [ ] 实现管理后台，支持所有者在线管理文章、用户等信息
