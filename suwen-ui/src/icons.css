@@ -1,0 +1,58 @@
+/* Bundle each Lucide glyph once, including for pages with hundreds of cards. */
+[data-icon='archive'] {
+	mask-image: url('lucide-static/icons/archive.svg');
+}
+[data-icon='arrowLeft'] {
+	mask-image: url('lucide-static/icons/arrow-left.svg');
+}
+[data-icon='arrowRight'] {
+	mask-image: url('lucide-static/icons/arrow-right.svg');
+}
+[data-icon='bell'] {
+	mask-image: url('lucide-static/icons/bell.svg');
+}
+[data-icon='bookImage'] {
+	mask-image: url('lucide-static/icons/book-image.svg');
+}
+[data-icon='chevronDown'] {
+	mask-image: url('lucide-static/icons/chevron-down.svg');
+}
+[data-icon='chevronRight'] {
+	mask-image: url('lucide-static/icons/chevron-right.svg');
+}
+[data-icon='circlePlus'] {
+	mask-image: url('lucide-static/icons/circle-plus.svg');
+}
+[data-icon='eye'] {
+	mask-image: url('lucide-static/icons/eye.svg');
+}
+[data-icon='languages'] {
+	mask-image: url('lucide-static/icons/languages.svg');
+}
+[data-icon='messageCircle'] {
+	mask-image: url('lucide-static/icons/message-circle.svg');
+}
+[data-icon='messageSquare'] {
+	mask-image: url('lucide-static/icons/message-square.svg');
+}
+[data-icon='messageSquareCode'] {
+	mask-image: url('lucide-static/icons/message-square-code.svg');
+}
+[data-icon='rss'] {
+	mask-image: url('lucide-static/icons/rss.svg');
+}
+[data-icon='sparkles'] {
+	mask-image: url('lucide-static/icons/sparkles.svg');
+}
+[data-icon='tag'] {
+	mask-image: url('lucide-static/icons/tag.svg');
+}
+[data-icon='thumbsUp'] {
+	mask-image: url('lucide-static/icons/thumbs-up.svg');
+}
+[data-icon='trash'] {
+	mask-image: url('lucide-static/icons/trash.svg');
+}
+[data-icon='triangleAlert'] {
+	mask-image: url('lucide-static/icons/triangle-alert.svg');
+}

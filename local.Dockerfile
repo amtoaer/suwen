@@ -15,7 +15,7 @@ RUN cargo build --release && \
 FROM oven/bun:1.3.14-slim AS bun-builder
 WORKDIR /app
 COPY suwen-ui/package.json suwen-ui/bun.lock ./
-RUN bun install
+RUN bun install --frozen-lockfile
 COPY suwen-ui/ ./
 RUN bun --bun run build
 
@@ -33,8 +33,8 @@ ENV LANG=zh_CN.UTF-8 \
     BACKEND_PORT=4545 \
     HOME=/app
 COPY --from=rust-builder /app/suwen-backend suwen-backend
-COPY --from=bun-builder /app/build  suwen-frontend
+COPY --from=bun-builder /app/dist suwen-frontend
 COPY --from=bun-builder /usr/local/bin/bun bun
 RUN chmod -R 777 /app
 EXPOSE 4545
-CMD ["/usr/bin/multirun", "--", "/app/bun /app/suwen-frontend/index.js", "/app/suwen-backend"]
+CMD ["/usr/bin/multirun", "--", "/app/bun /app/suwen-frontend/server/node.js", "/app/suwen-backend"]

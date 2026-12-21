@@ -10,13 +10,14 @@ export interface Site {
 }
 
 export interface RelatedLink {
+	icon: string;
 	name: string;
 	url: string;
 }
 
 export interface Tab {
 	name: string;
-	path: string;
+	url: string;
 }
 
 export interface TocItem {
@@ -92,5 +93,3 @@ export interface ApiResponse<T> {
 	data?: T;
 	message?: string;
 }
-
-export type ApiError = ApiResponse<never>;

@@ -13,7 +13,7 @@ resolver = '2'
 
 [workspace.package]
 version = "0.1.0"
-description = "A modern blogging platform built with Rust and Svelte"
+description = "A modern blogging platform built with Rust and SolidJS"
 edition = "2024"
 publish = false
 

@@ -1,0 +1,16 @@
+.git
+.agents
+.aws
+.codex
+.codegraph
+**/.env*
+**/suwen.json
+target
+uploads
+**/suwen.db*
+suwen-ui/node_modules
+suwen-ui/.svelte-kit
+suwen-ui/build
+suwen-ui/dist
+suwen-ui/test-results
+suwen-ui/playwright-report
