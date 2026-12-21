@@ -5,7 +5,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Local};
 use itertools::Itertools;
 use lol_html::{HtmlRewriter, Settings, element};
@@ -26,7 +26,7 @@ static HIGHLIGHTER: LazyLock<Mutex<Highlighter>> = LazyLock::new(|| Mutex::new(H
 #[serde(rename_all = "camelCase", tag = "type")]
 pub enum Markdown {
     Article {
-        #[serde(default)]
+        #[serde(skip)]
         slug: String,
         title: String,
         tags: Vec<String>,
@@ -41,7 +41,7 @@ pub enum Markdown {
         lang: Lang,
     },
     Short {
-        #[serde(default)]
+        #[serde(skip)]
         slug: String,
         title: String,
         cover_images: Option<Vec<String>>,
@@ -68,6 +68,13 @@ impl MediaResource {
             MediaResource::Image(url) | MediaResource::Video(url) => url,
         }
     }
+}
+
+pub(super) fn slug_from_path(path: &Path) -> Option<&str> {
+    if path.extension()? != "md" {
+        return None;
+    }
+    path.file_stem()?.to_str()
 }
 
 impl Markdown {
@@ -163,41 +170,26 @@ impl Markdown {
         }
     }
 
-    pub(super) fn from_string(input: &str, lang: Lang) -> Result<Self> {
-        let parts = input.splitn(3, "---\n").collect::<Vec<_>>();
-        if parts.len() != 3 {
-            bail!("Invalid markdown format: missing metadata or content");
-        }
-        let mut metadata: Markdown = serde_json::from_str(parts[1]).or_else(|_| serde_yaml::from_str(parts[1]))?;
-        let article = parts[2].to_string();
-        match &mut metadata {
-            Markdown::Article {
-                content, lang: m_lang, ..
-            }
-            | Markdown::Short {
-                content, lang: m_lang, ..
-            } => {
-                *content = article;
-                *m_lang = lang;
-            }
-        }
-        Ok(metadata)
-    }
-
-    pub async fn from_file(path: impl AsRef<Path>, lang: Lang) -> Result<Self> {
+    pub async fn from_file(path: impl AsRef<Path>, source_lang: Lang) -> Result<Self> {
         let path = path.as_ref();
-        if path.extension().is_none_or(|ext| ext != "md") {
-            bail!("File {:?} does not have .md extension", path);
-        }
-        let content = tokio::fs::read_to_string(path).await?;
-        let mut markdown = Self::from_string(&content, lang)?;
-        if markdown.slug().is_empty()
-            && let Some(new_slug) = path.file_stem().and_then(|s| s.to_str())
-        {
-            match &mut markdown {
-                Markdown::Article { slug, .. } | Markdown::Short { slug, .. } => {
-                    *slug = new_slug.to_string();
-                }
+        let file_slug =
+            slug_from_path(path).with_context(|| format!("Invalid markdown filename: {}", path.display()))?;
+        let input = tokio::fs::read_to_string(path).await?;
+        let (_, metadata, body) = input
+            .splitn(3, "---\n")
+            .collect_tuple()
+            .context("Invalid markdown format: missing metadata or content")?;
+        let mut markdown: Self = serde_json::from_str(metadata).or_else(|_| serde_yaml::from_str(metadata))?;
+        match &mut markdown {
+            Self::Article {
+                slug, content, lang, ..
+            }
+            | Self::Short {
+                slug, content, lang, ..
+            } => {
+                *slug = file_slug.to_owned();
+                *content = body.to_owned();
+                *lang = source_lang;
             }
         }
         Ok(markdown)
@@ -415,5 +407,33 @@ impl Markdown {
         let mut buf = String::new();
         html::push_html(&mut buf, highlighted_events.into_iter());
         Ok((Some(toc.into()), Some(buf)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn slug_follows_the_filename_across_markdown_round_trips() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let original = dir.path().join("post.v1.md");
+        let renamed = dir.path().join("renamed.md");
+        for metadata in [
+            r#"{"type":"article","title":"Test","tags":[],"slug":"stale"}"#,
+            "type: short\ntitle: Test\nslug: stale",
+        ] {
+            std::fs::write(&original, format!("---\n{metadata}\n---\nBody"))?;
+            let markdown = Markdown::from_file(&original, Lang::ZhCN).await?;
+            assert_eq!(markdown.slug(), "post.v1");
+
+            let exported = markdown.to_string()?;
+            assert!(!exported.contains("\"slug\""));
+            std::fs::write(&renamed, exported)?;
+            let reloaded = Markdown::from_file(&renamed, Lang::ZhCN).await?;
+            assert_eq!(reloaded.slug(), "renamed");
+            assert_eq!(reloaded.content(), "Body");
+        }
+        Ok(())
     }
 }

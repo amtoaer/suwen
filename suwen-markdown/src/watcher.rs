@@ -1,15 +1,16 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Result;
 use dashmap::DashMap;
-use notify::event::{CreateKind, DataChange, ModifyKind, RenameMode};
+use notify::event::{CreateKind, ModifyKind, RenameMode};
 use notify::{EventKind, RecursiveMode};
 use notify_debouncer_full::{DebouncedEvent, new_debouncer};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
+use crate::markdown::slug_from_path;
 use crate::{Markdown, MarkdownProcessor};
 
 pub struct MarkdownWatcher {
@@ -59,50 +60,38 @@ impl MarkdownWatcher {
         pending_deletes: &DashMap<String, JoinHandle<()>>,
     ) -> Result<()> {
         let event = event.event;
-        if event.paths.iter().any(|p| p.extension().is_none_or(|ext| ext != "md")) {
+        let Some((path, rest)) = event.paths.split_first() else {
             return Ok(());
-        }
+        };
+        let Some(slug) = slug_from_path(path) else {
+            return Ok(());
+        };
         match event.kind {
             EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => {
-                let (old_path, new_path) = (&event.paths[0], &event.paths[1]);
-                if let (Some(old_stem), Some(new_stem)) = (
-                    old_path.file_stem().and_then(|s| s.to_str()),
-                    new_path.file_stem().and_then(|s| s.to_str()),
-                ) {
-                    info!("Markdown file renamed from {:?} to {:?}", old_path, new_path);
+                if let Some(new_path) = rest.first()
+                    && let Some(new_slug) = slug_from_path(new_path)
+                {
+                    info!("Markdown file renamed from {:?} to {:?}", path, new_path);
                     let _ = self
                         .db_sender
-                        .send(MarkdownChange::Renamed(old_stem.to_string(), new_stem.to_string()));
+                        .send(MarkdownChange::Renamed(slug.to_owned(), new_slug.to_owned()));
                 }
             }
-            EventKind::Create(CreateKind::File) | EventKind::Modify(ModifyKind::Data(DataChange::Content)) => {
-                let path = &event.paths[0];
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-                    && let Some((_, handle)) = pending_deletes.remove(stem)
-                {
-                    info!("Cancel pending delete because of new modification: {}", stem);
+            EventKind::Create(CreateKind::File) | EventKind::Modify(ModifyKind::Data(_)) => {
+                if let Some((_, handle)) = pending_deletes.remove(slug) {
+                    info!("Cancel pending delete because of new modification: {}", slug);
                     handle.abort();
                 }
-                match MarkdownProcessor::get().await.process_file(path).await {
-                    Ok(markdown) => {
-                        let _ = self.db_sender.send(MarkdownChange::Upsert(markdown));
-                    }
-                    Err(e) => {
-                        warn!("Failed to process markdown file {:?}: {}", path, e);
-                    }
-                }
+                self.upsert_file(path).await;
             }
             EventKind::Remove(_) => {
-                let path = &event.paths[0];
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    let stem_owned = stem.to_owned();
-                    let sender = self.db_sender.clone();
-                    let handle = tokio::spawn(async move {
-                        tokio::time::sleep(Duration::from_secs(10)).await;
-                        let _ = sender.send(MarkdownChange::Deleted(stem_owned));
-                    });
-                    pending_deletes.insert(stem.to_string(), handle);
-                }
+                let deleted_slug = slug.to_owned();
+                let sender = self.db_sender.clone();
+                let handle = tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    let _ = sender.send(MarkdownChange::Deleted(deleted_slug));
+                });
+                pending_deletes.insert(slug.to_owned(), handle);
             }
             _ => {
                 debug!("Unhandled file system event: {:?}", event.kind);
@@ -111,23 +100,25 @@ impl MarkdownWatcher {
         Ok(())
     }
 
+    async fn upsert_file(&self, path: &Path) {
+        match MarkdownProcessor::get().await.process_file(path).await {
+            Ok(markdown) => {
+                let _ = self.db_sender.send(MarkdownChange::Upsert(markdown));
+            }
+            Err(e) => {
+                warn!("Failed to process markdown file {:?}: {}", path, e);
+            }
+        }
+    }
+
     async fn scan_existing_files(&self) -> Result<()> {
         let mut existing_slugs = Vec::new();
         let mut entries = tokio::fs::read_dir(&self.watch_path).await?;
         while let Some(entry) = entries.next_entry().await? {
             let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "md") {
-                if let Some(slug) = path.file_stem().and_then(|s| s.to_str()) {
-                    existing_slugs.push(slug.to_string());
-                }
-                match MarkdownProcessor::get().await.process_file(&path).await {
-                    Ok(markdown) => {
-                        let _ = self.db_sender.send(MarkdownChange::Upsert(markdown));
-                    }
-                    Err(e) => {
-                        warn!("Failed to process existing markdown file {:?}: {}", path, e);
-                    }
-                }
+            if let Some(slug) = slug_from_path(&path) {
+                existing_slugs.push(slug.to_owned());
+                self.upsert_file(&path).await;
             }
         }
         let _ = self.db_sender.send(MarkdownChange::SyncExisting(existing_slugs));
