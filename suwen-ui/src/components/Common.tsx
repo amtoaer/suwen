@@ -55,12 +55,18 @@ export function ResultView<T extends object>(props: {
 	);
 }
 
+function imageFailed(image: HTMLImageElement | undefined) {
+	// Browsers can fire a transient error while Solid stages the next page off-document.
+	return image?.isConnected && image.complete && !image.naturalWidth;
+}
+
 export function Avatar(props: { name: string; src?: string; class: string }) {
 	const [failed, setFailed] = createSignal('');
 	let image: HTMLImageElement | undefined;
-	onSettled(() => {
-		if (image?.complete && !image.naturalWidth) setFailed(props.src || '');
-	});
+	function checkImage() {
+		if (imageFailed(image)) setFailed(props.src || '');
+	}
+	onSettled(checkImage);
 	return (
 		<span
 			class={[
@@ -78,7 +84,7 @@ export function Avatar(props: { name: string; src?: string; class: string }) {
 					class="absolute inset-0 size-full object-cover"
 					src={props.src}
 					alt=""
-					onError={() => setFailed(props.src || '')}
+					onError={checkImage}
 				/>
 			</Show>
 		</span>
@@ -131,10 +137,6 @@ export function Cover(props: {
 }) {
 	const [failed, setFailed] = createSignal('');
 	let element: HTMLImageElement | undefined;
-	// An SSR image can fail before hydration attaches its error handler.
-	onSettled(() => {
-		if (element?.complete && !element.naturalWidth) setFailed(src() || '');
-	});
 	const src = () => {
 		const image = props.image;
 		if (!image || props.size === 'full' || !image.startsWith('https://') || failed()) return image;
@@ -143,6 +145,11 @@ export function Cover(props: {
 		const size = props.size === 'thumb' ? 'width=100,height=100' : 'width=500,height=300';
 		return `${origin}/cdn-cgi/image/${size},fit=cover/${image}`;
 	};
+	function checkImage() {
+		if (imageFailed(element)) setFailed(src() || '');
+	}
+	// An SSR image can fail before hydration attaches its error handler.
+	onSettled(checkImage);
 	return (
 		<Show
 			when={props.image && failed() !== props.image}
@@ -166,7 +173,7 @@ export function Cover(props: {
 				]}
 				loading={props.lazy ? 'lazy' : 'eager'}
 				fetchpriority={props.priority ? 'high' : 'auto'}
-				onError={() => setFailed(src() || '')}
+				onError={checkImage}
 			/>
 		</Show>
 	);
