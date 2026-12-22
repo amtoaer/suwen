@@ -34,8 +34,10 @@ export default function Contents(props: { headings: TocItem[] }) {
 			<nav aria-label="文章目录" class="max-h-[80vh] space-y-1 overflow-y-auto">
 				<For each={props.headings}>
 					{(item) => (
+						// Let the browser follow the fragment so :target enables smooth scrolling.
 						<a
 							href={`#${encodeURIComponent(item.id)}`}
+							target="_self"
 							title={item.text}
 							onClick={() => {
 								compact.open = false;

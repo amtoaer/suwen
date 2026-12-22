@@ -137,7 +137,7 @@ function Reading(props: {
 								<Icon name="thumbsUp" class={liked() ? 'size-6 text-red-500' : 'size-6'} />
 								<span>{likes()}</span>
 							</button>
-							<a href="#comments" class="article-action" aria-label="跳转到评论">
+							<a href="#comments" target="_self" class="article-action" aria-label="跳转到评论">
 								<Icon name="messageSquareCode" class="size-6" />
 								<span>{comments()?.length ?? props.post.commentCount}</span>
 							</a>

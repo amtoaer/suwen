@@ -51,6 +51,19 @@
 	.icon-link {
 		@apply inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-muted sm:size-10;
 	}
+	.site-tab {
+		@apply relative inline-flex h-10 shrink-0 items-center pb-0.5 text-sm font-medium text-gray-600 hover:text-gray-900 motion-safe:transition-colors;
+	}
+	.site-tab::after {
+		content: '';
+		@apply absolute inset-x-0 bottom-0 h-0.5 scale-x-0 rounded-full bg-red-500 motion-safe:transition-transform motion-safe:duration-200;
+	}
+	.site-tab[aria-current='page'] {
+		@apply text-red-500;
+	}
+	.site-tab[aria-current='page']::after {
+		@apply scale-x-100;
+	}
 	.gallery-button {
 		@apply absolute top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-full border bg-white shadow-sm hover:bg-muted;
 	}
@@ -84,12 +97,12 @@
 }
 
 .progress {
-	@apply fixed top-0 left-0 z-50 h-0.5 w-full origin-left bg-red-400;
-	animation: loading 2s ease-out forwards;
+	@apply pointer-events-none fixed top-0 left-0 z-50 h-0.5 w-full origin-left bg-red-500;
+	animation: loading 4s cubic-bezier(0.1, 0.7, 0.2, 1) forwards;
 }
 @keyframes loading {
 	from {
-		transform: scaleX(0.08);
+		transform: scaleX(0.1);
 	}
 	to {
 		transform: scaleX(0.95);
@@ -114,6 +127,30 @@
 @media (prefers-reduced-motion: no-preference) {
 	html:has(:target) {
 		scroll-behavior: smooth;
+	}
+	/* The outgoing article can still have a fragment when the router resets scroll. */
+	html:active-view-transition {
+		scroll-behavior: auto;
+	}
+	::view-transition {
+		pointer-events: none;
+	}
+	::view-transition-group(root),
+	::view-transition-old(root),
+	::view-transition-new(root) {
+		animation-duration: 230ms;
+		animation-timing-function: cubic-bezier(0.3, 0.1, 0.25, 1);
+	}
+	/* Keep one live progress bar above the two overlapping pages. */
+	.progress {
+		view-transition-name: progress;
+	}
+	::view-transition-group(progress),
+	::view-transition-new(progress) {
+		animation: none;
+	}
+	::view-transition-old(progress) {
+		display: none;
 	}
 }
 @media (prefers-reduced-motion: reduce) {
