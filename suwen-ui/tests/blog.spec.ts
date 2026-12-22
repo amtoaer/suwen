@@ -264,6 +264,19 @@ test('comments can fail and recover independently of the article', async ({ page
 	await expect(page.getByText('重新加载')).toHaveCount(0);
 });
 
+test('opening a gallery from home shows the full images without reloading', async ({ page }) => {
+	await page.goto('/');
+	await page.getByRole('link', { name: '山间小路' }).click();
+	await expect(page).toHaveURL(/\/shorts\/walk$/);
+	const gallery = page.getByRole('group', { name: '山间小路' });
+	const image = gallery.locator('[aria-hidden="false"] img');
+	await expect(image).toBeVisible();
+	await expect(image).toHaveJSProperty('naturalWidth', 640);
+	await gallery.getByRole('button', { name: '下一张' }).click();
+	await expect(image).toHaveAttribute('src', '/uploads/1.svg');
+	await expect(image).toHaveJSProperty('naturalWidth', 640);
+});
+
 test('gallery buttons stay on the list and the detail view supports keyboard navigation', async ({
 	page
 }) => {
