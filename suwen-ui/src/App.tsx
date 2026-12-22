@@ -13,45 +13,33 @@ const Router = createRouter({
 		{
 			path: '/',
 			component: Home,
-			preload: ({ location }) => {
-				void thumbnails();
-				void articles(sortFrom(location.search), undefined);
-			}
+			preload: ({ location }) =>
+				Promise.all([thumbnails(), articles(sortFrom(location.search), undefined)])
 		},
 		defineRoute({
 			path: '/articles/:slug',
 			component: lazy(() => import('./pages/Article')),
-			preload: ({ params }) => {
-				void article(params.slug);
-			}
+			preload: ({ params }) => article(params.slug)
 		}),
 		{
 			path: '/shorts',
 			component: lazy(() => import('./pages/Shorts')),
-			preload: ({ location }) => {
-				void shorts(sortFrom(location.search));
-			}
+			preload: ({ location }) => shorts(sortFrom(location.search))
 		},
 		defineRoute({
 			path: '/shorts/:slug',
 			component: lazy(() => import('./pages/Short')),
-			preload: ({ params }) => {
-				void short(params.slug);
-			}
+			preload: ({ params }) => short(params.slug)
 		}),
 		{
 			path: '/archives',
 			component: lazy(() => import('./pages/Archives')),
-			preload: () => {
-				void archives();
-			}
+			preload: () => archives()
 		},
 		defineRoute({
 			path: '/tags/:tag',
 			component: Tag,
-			preload: ({ params, location }) => {
-				void articles(sortFrom(location.search), params.tag);
-			}
+			preload: ({ params, location }) => articles(sortFrom(location.search), params.tag)
 		}),
 		{ path: '*404', component: () => <ErrorPage status={404} /> }
 	]

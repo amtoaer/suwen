@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
 	// Rendering and interactions must work independently of external fonts.
@@ -92,6 +92,98 @@ test('sorting and tags preserve encoded names and work with browser history', as
 	await expect(page.getByText('随笔 & C++ (3)')).toBeVisible();
 	await page.getByText('另一篇文章').click();
 	await expect(page.locator('article h1')).toHaveText('另一篇文章');
+});
+
+// Capture the first frame with both snapshots, even if the test runner is busy during the fade.
+async function crossfadeFrame(page: Page) {
+	const frame = await page.waitForFunction(() => {
+		const layers = document.getAnimations().map((a) => (a.effect as KeyframeEffect)?.pseudoElement);
+		if (!layers.includes('::view-transition-new(root)')) return;
+		return {
+			old: layers.includes('::view-transition-old(root)'),
+			progress: !!document.querySelector('[role="progressbar"]')?.getBoundingClientRect().width,
+			scroll: window.scrollY
+		};
+	});
+	return frame.jsonValue();
+}
+
+test('preloaded pages crossfade from the bottom of home and in-page links skip the transition', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+	expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+	const progress = page.getByRole('progressbar');
+	const first = page.getByText('素文札记');
+	await Promise.all([page.waitForResponse('**/api/articles/first'), first.hover()]);
+	await expect(progress).toBeHidden();
+
+	const [frame] = await Promise.all([crossfadeFrame(page), first.click()]);
+	expect(frame).toEqual({ old: true, progress: true, scroll: 0 });
+	await expect(progress).toBeHidden();
+
+	await page.getByRole('link', { name: '结尾' }).click();
+	await expect(page).toHaveURL(/#end$/);
+	expect(await page.locator(':root:active-view-transition').count()).toBe(0);
+	expect(await progress.isVisible()).toBe(false);
+	expect(await page.locator('main').evaluate((el) => el.getAnimations().length)).toBe(0);
+	await expect(page.locator('html')).toHaveCSS('scroll-behavior', 'smooth');
+	await expect(page.locator('#end')).toBeInViewport();
+});
+
+test('jumping straight to comments scrolls smoothly and opening the next article resets scroll', async ({
+	page
+}) => {
+	await page.goto('/articles/first');
+	await page.getByLabel('跳转到评论').click();
+	await expect(page.locator('#comments:target')).toBeInViewport();
+	await expect(page.locator('html')).toHaveCSS('scroll-behavior', 'smooth');
+	await expect(page.getByPlaceholder('写下你的评论')).toBeInViewport();
+
+	const [frame] = await Promise.all([crossfadeFrame(page), page.getByText('下一篇').click()]);
+	expect(frame).toEqual({ old: true, progress: true, scroll: 0 });
+	await expect(page.locator('article h1')).toHaveText('另一篇文章');
+	await expect(page.locator('html')).toHaveCSS('scroll-behavior', 'auto');
+	expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+async function openSlowArchives(page: Page) {
+	await page.goto('/');
+	const response = Promise.withResolvers<void>();
+	await page.route('**/api/archives', async (route) => {
+		await response.promise;
+		await route.continue();
+	});
+	await page.getByRole('link', { name: '归档' }).click();
+	await expect(page.getByRole('progressbar')).toBeVisible();
+	expect(await page.locator(':root:active-view-transition').count()).toBe(0);
+	await expect(page.getByText('素文札记')).toBeVisible();
+	return response.resolve;
+}
+
+test('slow pages keep the old view interactive until the data is ready to crossfade', async ({
+	page
+}) => {
+	const release = await openSlowArchives(page);
+	const frame = crossfadeFrame(page);
+	release();
+	expect(await frame).toEqual({ old: true, progress: true, scroll: 0 });
+	await expect(page.getByText('2025 年')).toBeVisible();
+});
+
+test('reduced motion keeps a static progress bar only while the page is pending', async ({
+	page
+}) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	const release = await openSlowArchives(page);
+	const progress = page.getByRole('progressbar');
+	await expect(progress).toHaveCSS('animation-name', 'none');
+	release();
+	await expect(page.getByText('2025 年')).toBeVisible();
+	expect(await page.locator(':root:active-view-transition').count()).toBe(0);
+	expect(await progress.isVisible()).toBe(false);
+	expect(await page.locator('main').evaluate((el) => el.getAnimations().length)).toBe(0);
 });
 
 test('preloading, anchors and zoom leave the view count alone, slug navigation resets state', async ({

@@ -1,6 +1,17 @@
 import { Link } from '@solidjs/meta';
-import { useIsRouting, useLocation } from '@solidjs/router';
-import { createMemo, For, Show, useContext, type ParentProps } from 'solid-js';
+import { useLocation, useRouteMatches } from '@solidjs/router';
+import {
+	createEffect,
+	createMemo,
+	For,
+	isPending,
+	onCleanup,
+	onSettled,
+	Show,
+	untrack,
+	useContext,
+	type ParentProps
+} from 'solid-js';
 import { load, request } from '../lib/api';
 import { SiteContext, createSession } from '../lib/site';
 import type { Site } from '../lib/type';
@@ -70,12 +81,7 @@ function Header() {
 							<a
 								href={tab.url}
 								aria-current={location.pathname === tab.url ? 'page' : undefined}
-								class={[
-									'inline-flex h-10 shrink-0 items-center border-b-2 text-sm font-medium transition-colors',
-									location.pathname === tab.url
-										? 'border-red-500 text-red-500'
-										: 'border-transparent text-gray-600 hover:text-gray-900'
-								]}
+								class="site-tab"
 							>
 								{tab.name}
 							</a>
@@ -95,17 +101,126 @@ function Header() {
 					</div>
 				</div>
 			</nav>
-			<Show when={location.pathname === '/'}>
-				<div class="px-4 py-4 sm:px-8">
-					<div class="rounded-md bg-red-50 px-4 py-4 text-sm sm:px-8">
+		</>
+	);
+}
+
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const supportsCrossfade = () => typeof document.startViewTransition === 'function';
+
+function createPageLocation() {
+	const location = useLocation();
+	const matches = useRouteMatches();
+
+	return createMemo<{ pathname: string; search: string }>((previous) => {
+		const { pathname, search } = location;
+		if (previous?.pathname === pathname && previous.search === search) return previous;
+		const next = { pathname, search };
+		if (import.meta.env.SSR || !previous || !supportsCrossfade() || reducedMotion()) {
+			return next;
+		}
+
+		// Wait for the route's cached queries and lazy module before freezing the old viewport.
+		const { route, params } = matches().at(-1)!;
+		const { component } = route;
+		const data = untrack(() => route.preload?.({ params, location, intent: 'navigate' }));
+		const code =
+			component && 'preload' in component && typeof component.preload === 'function'
+				? component.preload()
+				: undefined;
+
+		// The template reads this memo, holding Solid's commit until the old snapshot is taken.
+		// The browser can capture the new viewport once the router has also reset the scroll.
+		let cancelled = false;
+		let view: ViewTransition | undefined;
+		const updated = new Promise<void>((resolve) => {
+			onSettled(resolve);
+			onCleanup(() => {
+				cancelled = true;
+				view?.skipTransition();
+				resolve();
+			});
+		});
+		return Promise.all([data, code]).then(() => {
+			if (cancelled) return next;
+			return new Promise<typeof next>((resolve) => {
+				view = document.startViewTransition(() => {
+					resolve(next);
+					return updated;
+				});
+			});
+		});
+	});
+}
+
+function Page(props: ParentProps) {
+	const current = createPageLocation();
+	let progress!: HTMLDivElement;
+	let main!: HTMLElement;
+
+	// Preloaded pages can commit without a pending frame. Ignore hydration and hash-only jumps.
+	createEffect(
+		() => (isPending(current) ? null : current()),
+		(page, previous) => {
+			if (previous === undefined) return;
+			const reduced = reducedMotion();
+			progress.hidden = reduced && page !== null;
+			if (page === null || reduced) return;
+
+			const enter = main.animate(
+				[
+					{ opacity: supportsCrossfade() ? 1 : 0.35, transform: 'translateY(6px)' },
+					{ opacity: 1, transform: 'none' }
+				],
+				{ duration: 240, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' }
+			);
+			// Start from the current CSS loading animation, even on slow requests.
+			const finish = progress.animate(
+				[
+					{ offset: 0.7, transform: 'scaleX(1)', opacity: 1 },
+					{ transform: 'scaleX(1)', opacity: 0 }
+				],
+				{ duration: 380, easing: 'ease-out' }
+			);
+			finish.onfinish = () => {
+				progress.hidden = true;
+			};
+			return () => {
+				enter.cancel();
+				finish.onfinish = null;
+				finish.cancel();
+			};
+		}
+	);
+
+	return (
+		<>
+			<div
+				ref={(el) => {
+					progress = el;
+				}}
+				hidden
+				class="progress"
+				role="progressbar"
+				aria-label="加载中"
+			/>
+			<main
+				ref={(el) => {
+					main = el;
+				}}
+				class="px-4 py-3 sm:px-8"
+			>
+				<Show when={current().pathname === '/'}>
+					<div class="mt-1 mb-7 rounded-md bg-red-50 px-4 py-4 text-sm sm:px-8">
 						该博客系统正在开发中，开发进度见{' '}
 						<a href={repository} class="text-red-500 hover:underline">
 							GitHub
 						</a>
 						。
 					</div>
-				</div>
-			</Show>
+				</Show>
+				{props.children}
+			</main>
 		</>
 	);
 }
@@ -134,18 +249,14 @@ function Footer() {
 export default function Layout(props: ParentProps) {
 	const site = createMemo(() => load(request<Site>('/api/site')));
 	const session = createSession();
-	const routing = useIsRouting();
 
 	return (
 		<ResultView result={site()}>
 			{(data) => (
 				<SiteContext value={{ site: data, ...session }}>
-					<Show when={routing()}>
-						<div class="progress" role="progressbar" aria-label="加载中" />
-					</Show>
 					<div class="mx-auto flex min-h-screen max-w-5xl flex-col">
 						<Header />
-						<main class="px-4 py-3 sm:px-8">{props.children}</main>
+						<Page>{props.children}</Page>
 						<Footer />
 					</div>
 				</SiteContext>
