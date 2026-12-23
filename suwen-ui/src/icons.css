@@ -8,11 +8,17 @@
 [data-icon='arrowRight'] {
 	mask-image: url('lucide-static/icons/arrow-right.svg');
 }
+[data-icon='arrowUpToLine'] {
+	mask-image: url('lucide-static/icons/arrow-up-to-line.svg');
+}
 [data-icon='bell'] {
 	mask-image: url('lucide-static/icons/bell.svg');
 }
 [data-icon='bookImage'] {
 	mask-image: url('lucide-static/icons/book-image.svg');
+}
+[data-icon='bookText'] {
+	mask-image: url('lucide-static/icons/book-text.svg');
 }
 [data-icon='chevronDown'] {
 	mask-image: url('lucide-static/icons/chevron-down.svg');
@@ -20,14 +26,8 @@
 [data-icon='chevronRight'] {
 	mask-image: url('lucide-static/icons/chevron-right.svg');
 }
-[data-icon='circlePlus'] {
-	mask-image: url('lucide-static/icons/circle-plus.svg');
-}
 [data-icon='eye'] {
 	mask-image: url('lucide-static/icons/eye.svg');
-}
-[data-icon='languages'] {
-	mask-image: url('lucide-static/icons/languages.svg');
 }
 [data-icon='messageCircle'] {
 	mask-image: url('lucide-static/icons/message-circle.svg');
@@ -55,4 +55,7 @@
 }
 [data-icon='triangleAlert'] {
 	mask-image: url('lucide-static/icons/triangle-alert.svg');
+}
+[data-icon='x'] {
+	mask-image: url('lucide-static/icons/x.svg');
 }

@@ -1,0 +1,49 @@
+/* On phones, only the home page uses compact rows instead of cards. */
+@media (width < 40rem) {
+	.home-posts .post-list {
+		@apply block;
+	}
+	.home-posts article {
+		@apply flex-row-reverse items-start gap-3.5 overflow-visible rounded-none border-0 py-4.5 shadow-none first:pt-0;
+	}
+	.home-posts article + article {
+		@apply border-t border-[#e6eaf0];
+	}
+	.home-posts .post-cover {
+		@apply mt-1.25 aspect-[25/24] w-[min(24vw,5.5rem)] shrink-0 rounded-md;
+	}
+	.home-posts .post-cover:not(:has(img)) {
+		display: none;
+	}
+	.home-posts .post-info {
+		@apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 p-0;
+	}
+	/* Favor a slightly shorter last line. Only lines containing text should add height. */
+	.home-posts h3 {
+		@apply min-h-0 basis-full text-[1.0625rem] leading-0 text-balance;
+	}
+	.home-posts h3 a {
+		@apply leading-normal;
+	}
+	.home-posts h3::after {
+		content: '';
+		display: inline-block;
+		width: 0.625em;
+	}
+	.home-posts article p {
+		@apply basis-full text-[#48576b] empty:hidden;
+	}
+	.home-posts .post-stats {
+		@apply contents;
+	}
+	.home-posts .post-stats span {
+		display: none;
+	}
+	.home-posts .post-stats a,
+	.home-posts .post-date {
+		@apply text-caption mt-0.5 ml-0 border-0 bg-transparent p-0 text-[0.8125rem] leading-normal;
+	}
+	.home-posts .post-stats a::before {
+		content: '#';
+	}
+}

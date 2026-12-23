@@ -5,7 +5,7 @@ import {
 	createMemo,
 	For,
 	isPending,
-	onSettled,
+	onCleanup,
 	Show,
 	useContext,
 	type ParentProps
@@ -42,10 +42,23 @@ function SocialLinks() {
 
 function Header() {
 	const { site, me } = useContext(SiteContext);
+	const viewerName = () => me()?.displayName || '访客';
 	const location = useLocation();
+	const home = () => location.pathname === '/';
+	function currentTab(url: string) {
+		if (location.pathname === url) return 'page';
+		if (url !== '/' && location.pathname.startsWith(url + '/')) return 'location';
+	}
 	return (
 		<>
 			<Link rel="icon" href={site.avatarUrl || '/favicon.svg'} />
+			<a
+				href={home() ? '#posts' : '#main'}
+				target="_self"
+				class="sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:not-sr-only focus:rounded-md focus:bg-white focus:px-4 focus:py-2"
+			>
+				{home() ? '跳到文章' : '跳到正文'}
+			</a>
 			<header class="flex items-start justify-between gap-2 px-4 pt-10 pb-8 sm:px-8 sm:pb-10">
 				<div class="flex min-w-0 items-start gap-4 sm:gap-6">
 					<a href="/" aria-label="首页" class="rounded-full">
@@ -56,7 +69,9 @@ function Header() {
 						/>
 					</a>
 					<div class="min-w-0">
-						<h1 class="text-xl font-bold text-gray-900 sm:text-2xl">{site.siteName}</h1>
+						<Show when={home()} fallback={<p class="site-name">{site.siteName}</p>}>
+							<h1 class="site-name">{site.siteName}</h1>
+						</Show>
 						<p class="mt-2 mb-3 text-sm text-gray-600 sm:mb-5 sm:text-base">{site.intro}</p>
 						<SocialLinks />
 					</div>
@@ -76,27 +91,26 @@ function Header() {
 				<div class="no-scrollbar flex gap-6 overflow-x-auto sm:gap-8">
 					<For each={site.tabs}>
 						{(tab) => (
-							<a
-								href={tab.url}
-								aria-current={location.pathname === tab.url ? 'page' : undefined}
-								class="site-tab"
-							>
+							<a href={tab.url} aria-current={currentTab(tab.url)} class="site-tab">
 								{tab.name}
 							</a>
 						)}
 					</For>
 				</div>
 				<div class="-mr-2 flex shrink-0 items-center gap-2 text-gray-500">
-					<Icon name="bell" class="size-5" />
-					<Icon name="circlePlus" class="hidden size-5 sm:block" />
-					<div class="ml-1 h-6 w-0.5 rounded-full bg-gray-200" />
-					<div class="flex items-center px-2 py-1 text-gray-600">
-						<Avatar name={me()?.displayName || '访客'} src={me()?.avatarUrl} class="size-7" />
-						<span class="ml-2 hidden max-w-48 truncate text-sm font-medium sm:block">
-							{me()?.displayName || '访客'}
+					<button type="button" aria-label="通知" class="flex" disabled>
+						<Icon name="bell" class="size-5" />
+					</button>
+					<span class="ml-1 h-6 w-0.5 rounded-full bg-gray-200" />
+					<span class="flex items-center px-2 py-1 text-gray-600">
+						<span aria-hidden="true">
+							<Avatar name={viewerName()} src={me()?.avatarUrl} class="size-7" />
+						</span>
+						<span class="ml-2 max-w-48 truncate text-sm font-medium max-sm:sr-only">
+							{viewerName()}
 						</span>
 						<Icon name="chevronDown" class="ml-1 size-4" />
-					</div>
+					</span>
 				</div>
 			</nav>
 		</>
@@ -105,83 +119,49 @@ function Header() {
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function animatePage(layout: HTMLElement, main: HTMLElement, from: number) {
-	// Leave restored history positions and links into the middle of a page alone.
-	if (window.scrollY !== 0) return;
-
-	const headerHeight = main.offsetTop;
-	const headerVisible = from < headerHeight;
-	const duration = 300;
-	const easing = 'cubic-bezier(0.25, 0.5, 0.25, 1)';
-
-	// Once the navigation has left the viewport, the whole page enters as one.
-	const enter = (headerVisible ? main : layout).animate(
-		[
-			{ opacity: 0.35, transform: 'translateY(8px)' },
-			{ opacity: 1, transform: 'none' }
-		],
-		{ duration, easing }
-	);
-	// A partially visible header starts exactly where it was before the scroll reset.
-	const restore =
-		headerVisible && from > 0
-			? layout.animate(
-					{ transform: [`translateY(-${from}px)`, 'none'] },
-					{ duration: 100 + duration * Math.sqrt(from / headerHeight), easing }
-				)
-			: undefined;
-	return () => {
-		enter.cancel();
-		restore?.cancel();
-	};
-}
-
 function Page(props: ParentProps) {
 	const location = useLocation();
 	const current = createMemo(() => ({ pathname: location.pathname, search: location.search }));
 	let progress!: HTMLDivElement;
-	let layout!: HTMLDivElement;
-	let main!: HTMLElement;
-	let lastScroll = 0;
+	let finishing: Animation | undefined;
 
-	// Keep tracking the visible page while the next route is pending. The router
-	// restores scroll during commit, before the browser dispatches its scroll event.
-	onSettled(() => {
-		function rememberScroll() {
-			lastScroll = window.scrollY;
+	function hideProgress() {
+		progress.hidden = true;
+		if (finishing) {
+			finishing.onfinish = null;
+			finishing.cancel();
+			finishing = undefined;
 		}
-		rememberScroll();
-		window.addEventListener('scroll', rememberScroll, { passive: true });
-		return () => window.removeEventListener('scroll', rememberScroll);
-	});
+	}
 
-	// Preloaded pages can commit without a pending frame. Ignore hydration and hash-only jumps.
+	onCleanup(() => finishing?.cancel());
+
 	createEffect(
-		() => (isPending(current) ? null : current()),
-		(page, previous) => {
-			if (previous === undefined) return;
-			const reduced = reducedMotion();
-			progress.hidden = reduced && page !== null;
-			if (page === null || reduced) return;
+		() => isPending(current),
+		(pending) => {
+			if (pending) {
+				// A fast navigation should neither show the bar nor interrupt a previous fade.
+				const timer = window.setTimeout(() => {
+					if (finishing) hideProgress();
+					progress.hidden = false;
+				}, 150);
+				return () => window.clearTimeout(timer);
+			}
 
-			const cancelEntry = animatePage(layout, main, lastScroll);
-			// Start from the current CSS loading animation, even on slow requests.
-			const finish = progress.animate(
+			if (progress.hidden || finishing) return;
+			if (reducedMotion()) return hideProgress();
+
+			// Fill from the current width over 200ms, then fade for 300ms.
+			finishing = progress.animate(
 				[
-					{ offset: 0.7, transform: 'scaleX(1)', opacity: 1 },
+					{ offset: 0.4, transform: 'scaleX(1)', opacity: 1, easing: 'ease-in-out' },
 					{ transform: 'scaleX(1)', opacity: 0 }
 				],
-				{ duration: 380, easing: 'ease-out' }
+				{ duration: 500, fill: 'forwards' }
 			);
-			finish.onfinish = () => {
-				progress.hidden = true;
-			};
-			return () => {
-				cancelEntry?.();
-				finish.onfinish = null;
-				finish.cancel();
-			};
-		}
+			finishing.onfinish = hideProgress;
+		},
+		{ defer: true }
 	);
 
 	return (
@@ -195,28 +175,9 @@ function Page(props: ParentProps) {
 				role="progressbar"
 				aria-label="加载中"
 			/>
-			<div
-				ref={(el) => {
-					layout = el;
-				}}
-				class="mx-auto flex min-h-screen max-w-5xl flex-col"
-			>
+			<div class="mx-auto flex min-h-screen max-w-5xl flex-col">
 				<Header />
-				<main
-					ref={(el) => {
-						main = el;
-					}}
-					class="px-4 py-3 sm:px-8"
-				>
-					<Show when={current().pathname === '/'}>
-						<div class="mt-1 mb-7 rounded-md bg-red-50 px-4 py-4 text-sm sm:px-8">
-							该博客系统正在开发中，开发进度见{' '}
-							<a href={repository} class="text-red-500 hover:underline">
-								GitHub
-							</a>
-							。
-						</div>
-					</Show>
+				<main id="main" tabindex="-1" class="@container px-4 py-3 sm:px-8">
 					{props.children}
 				</main>
 				<Footer />
@@ -228,7 +189,7 @@ function Page(props: ParentProps) {
 function Footer() {
 	const { site } = useContext(SiteContext);
 	return (
-		<footer class="mt-auto flex flex-col gap-4 px-4 py-6 sm:flex-row sm:items-center sm:px-8">
+		<footer class="mt-auto flex flex-col gap-4 px-4 py-6 sm:flex-row sm:flex-wrap sm:items-center sm:px-8">
 			<div class="text-sm text-gray-600 sm:flex-1">
 				© {site.displayName}　•　由{' '}
 				<a href={repository} class="hover:underline">
@@ -237,11 +198,6 @@ function Footer() {
 				提供支持
 			</div>
 			<SocialLinks />
-			<div class="flex sm:flex-1 sm:justify-end">
-				<span class="icon-link">
-					<Icon name="languages" />
-				</span>
-			</div>
 		</footer>
 	);
 }

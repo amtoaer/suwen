@@ -33,10 +33,22 @@ function seed() {
 	db.run('UPDATE site SET related_links=?', [
 		JSON.stringify([{ name: '示例站点', icon: images[2], url: 'https://example.org' }])
 	]);
-	const titles = ['素文札记', '另一篇文章', '没有封面的文章', '山间小路', '湖畔'];
-	titles.forEach((title, i) => {
+	const posts = [
+		['first', '素文札记'],
+		['second', '另一篇文章'],
+		['empty', '没有封面的文章'],
+		['walk', '山间小路'],
+		['lake', '湖畔'],
+		['pines', '松林'],
+		['sunset', '日落'],
+		['rain', '雨后'],
+		['glow', '晚霞'],
+		['sea', '海边'],
+		['tree', '树下'],
+		['city', '城里']
+	];
+	posts.forEach(([slug, title], i) => {
 		const gallery = i >= 3;
-		const slug = ['first', 'second', 'empty', 'walk', 'lake'][i];
 		const tags = gallery ? [] : ['随笔 & C++'];
 		const covers = i === 2 ? [] : images.slice(i % 3);
 		const { lastInsertRowid: id } = db.run(
@@ -47,23 +59,33 @@ function seed() {
 				JSON.stringify(covers),
 				JSON.stringify(tags),
 				gallery ? 'gallery' : 'article',
-				`${2025 - (i % 3)}-04-18 12:00:00`,
+				gallery ? `2025-04-${21 - i} 12:00:00` : `${2025 - i}-04-18 12:00:00`,
 				i * 10
 			]
 		);
 		for (const tag of tags) db.run('INSERT INTO content_metadata_tag VALUES (?,?)', [id, tag]);
+		const sections =
+			slug === 'second'
+				? Array.from({ length: 15 }, (_, index) => ({
+						level: 2,
+						id: 'section-' + index,
+						text: `第 ${index + 1} 节的桌面输入法和剪切板问题（已过时）`
+					}))
+				: [];
 		const body = `<h2 id="起点">起点</h2><pre><a-k>let</a-k> x = 1; // ${slug}</pre>
 			<p><img src="/uploads/1.svg" alt="插图" width="640" height="360"></p>
+			${sections.map(({ id, text }) => `<h3 id="${id}">${text}</h3><p>段落</p>`).join('')}
 			<h2 id="end">结尾</h2><p><a href="/articles/second">下一篇</a></p>`;
 		db.run(
 			'INSERT INTO content (content_metadata_id,title,original_text,rendered_html,toc,summary,intro) VALUES (?,?,?,?,?,?,?)',
 			[
 				id,
 				title,
-				'图文描述',
-				gallery ? '<p>图文正文</p>' : body,
+				'~~图文正文~~',
+				gallery ? '<p><del>图文正文</del></p>' : body,
 				JSON.stringify([
 					{ level: 1, id: '起点', text: '起点' },
+					...sections,
 					{ level: 1, id: 'end', text: '结尾' }
 				]),
 				'这里是摘要。',

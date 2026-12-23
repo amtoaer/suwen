@@ -2,7 +2,16 @@ import { createRouter, defineRoute, intentPreload } from '@solidjs/router';
 import { lazy, Loading } from 'solid-js';
 import { ErrorPage } from './components/Common';
 import Layout from './components/Layout';
-import { archives, article, articles, short, shorts, sortFrom, thumbnails } from './lib/data';
+import {
+	archives,
+	article,
+	articles,
+	gallerySorts,
+	short,
+	shorts,
+	sortFrom,
+	thumbnails
+} from './lib/data';
 import { Home, Tag } from './pages/Articles';
 import './icons.css';
 import './app.css';
@@ -24,7 +33,7 @@ const Router = createRouter({
 		{
 			path: '/shorts',
 			component: lazy(() => import('./pages/Shorts')),
-			preload: ({ location }) => shorts(sortFrom(location.search))
+			preload: ({ location }) => shorts(sortFrom(location.search, gallerySorts))
 		},
 		defineRoute({
 			path: '/shorts/:slug',

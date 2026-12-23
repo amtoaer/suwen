@@ -1,5 +1,7 @@
 @import 'tailwindcss' source('./');
 @import './markdown.css';
+@import './article.css';
+@import './home.css';
 @plugin '@tailwindcss/typography';
 
 @theme {
@@ -9,6 +11,8 @@
 	--radius-lg: 0.625rem;
 	--radius-xl: 0.875rem;
 	--color-card: white;
+	--color-accent: #bc2935;
+	--color-caption: #536076;
 	--color-foreground: oklch(0.129 0.042 264.695);
 	--color-secondary: oklch(0.968 0.007 247.896);
 	--color-secondary-foreground: oklch(0.208 0.042 265.755);
@@ -51,24 +55,42 @@
 	.icon-link {
 		@apply inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-muted sm:size-10;
 	}
+	.site-name {
+		@apply text-xl font-bold text-gray-900 sm:text-2xl;
+	}
 	.site-tab {
-		@apply relative inline-flex h-10 shrink-0 items-center pb-0.5 text-sm font-medium text-gray-600 hover:text-gray-900 motion-safe:transition-colors;
+		@apply relative inline-flex h-10 shrink-0 items-center pb-0.5 text-sm font-medium text-gray-600 hover:text-gray-900 focus-visible:-outline-offset-2 motion-safe:transition-colors;
 	}
 	.site-tab::after {
 		content: '';
 		@apply absolute inset-x-0 bottom-0 h-0.5 scale-x-0 rounded-full bg-red-500 motion-safe:transition-transform motion-safe:duration-200;
 	}
-	.site-tab[aria-current='page'] {
+	.site-tab[aria-current] {
 		@apply text-red-500;
 	}
-	.site-tab[aria-current='page']::after {
+	.site-tab[aria-current]::after {
 		@apply scale-x-100;
+	}
+	.section-heading,
+	.section-action {
+		@apply flex min-h-10 items-center;
+	}
+	.section-heading {
+		@apply mr-auto min-w-0 gap-2 text-lg font-semibold text-gray-900 sm:text-xl;
+	}
+	.section-action {
+		@apply text-caption hover:text-accent text-sm font-medium motion-safe:transition-colors;
 	}
 	.gallery-button {
 		@apply absolute top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-full border bg-white shadow-sm hover:bg-muted;
 	}
+	@media (hover: hover) and (pointer: fine) {
+		.gallery:not(:hover, :focus-within) .gallery-button {
+			@apply pointer-events-none opacity-0;
+		}
+	}
 	.article-action {
-		@apply flex items-center gap-1 rounded-lg p-2 text-xs transition-colors hover:bg-gray-100 lg:flex-col;
+		@apply flex items-center gap-1 rounded-lg p-2 text-xs transition-colors hover:bg-gray-100;
 	}
 	.article-action span:last-child {
 		@apply text-gray-500;
@@ -94,6 +116,14 @@
 	.no-scrollbar::-webkit-scrollbar {
 		display: none;
 	}
+}
+
+/* Keep the text still during swipes. A single photo can use its natural height. */
+.gallery-full > :not(:only-child) {
+	height: 40vh;
+}
+.gallery-full > :only-child > :is(img, span) {
+	@apply aspect-[auto_16/9] h-auto max-h-[40vh];
 }
 
 .progress {
