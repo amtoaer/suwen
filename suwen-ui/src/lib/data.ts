@@ -3,15 +3,15 @@ import { getRequestEvent } from '@solidjs/web';
 import { load, request } from './api';
 import type { Archive, ArticleByList, ArticleBySlug, Comment, Short, TagWithCount } from './type';
 
-export const sorts = [
+export const gallerySorts = [
 	{ name: '最新', value: '' },
-	{ name: '最热', value: 'trending' },
-	{ name: '最多评论', value: 'top-comments' }
+	{ name: '最热', value: 'trending' }
 ];
+export const sorts = [...gallerySorts, { name: '最多评论', value: 'top-comments' }];
 
-export function sortFrom(search: string) {
+export function sortFrom(search: string, options = sorts) {
 	const sort = new URLSearchParams(search).get('sort');
-	return sorts.find((item) => item.value === sort)?.value ?? '';
+	return options.find((item) => item.value === sort)?.value ?? '';
 }
 
 function by(sort: string) {
@@ -39,21 +39,42 @@ export const thumbnails = query(
 	() =>
 		load(
 			request<Short[]>('/api/shorts', { timeout: 2500 }).then((items) =>
-				items.map(({ slug, title, coverImages }) => ({ slug, title, image: coverImages[0] }))
+				items
+					.slice(0, 8)
+					.map(({ slug, title, coverImages }) => ({ slug, title, image: coverImages[0] }))
 			)
 		),
 	'thumbnails'
 );
 
+// The API already renders Markdown. Keep inline text together and separate blocks.
+function shortPreview({ renderedHtml, content }: Short) {
+	const text = renderedHtml
+		? renderedHtml
+				.replace(/<br\s*\/?\s*>|<\/(?:p|li|h[1-6]|blockquote|td|th)>/gi, ' ')
+				.replace(/<[^>]+>/g, '')
+				.replace(/&lt;/g, '<')
+				.replace(/&gt;/g, '>')
+				.replace(/&quot;/g, '"')
+				.replace(/&#(?:39|x27);|&apos;/gi, "'")
+				.replace(/&nbsp;/g, ' ')
+				.replace(/&amp;/g, '&')
+		: content
+				.replace(/^\s*(?:>+|#{1,6}|[-*+])\s+/gm, '')
+				.replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1')
+				.replace(/~~|\*\*|`/g, '');
+	return text.replace(/\s+/g, ' ').trim();
+}
+
 export const shorts = query(
 	(sort: string) =>
 		load(
 			request<Short[]>(`/api/shorts${by(sort)}`).then((items) =>
-				items.map(({ slug, title, coverImages, content }) => ({
-					slug,
-					title,
-					coverImages,
-					content
+				items.map((item) => ({
+					slug: item.slug,
+					title: item.title,
+					coverImages: item.coverImages,
+					preview: shortPreview(item)
 				}))
 			)
 		),

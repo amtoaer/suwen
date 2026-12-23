@@ -8,20 +8,30 @@ export default function Gallery(props: {
 	item: Pick<Short, 'title' | 'coverImages'>;
 	href?: string;
 	lazy?: boolean;
+	initialImage?: number;
+	onSelect?: (index: number) => void;
 }) {
 	let viewport!: HTMLDivElement;
 	let carousel: EmblaCarouselType | undefined;
-	const [index, setIndex] = createSignal(0);
 	const count = () => props.item.coverImages.length;
+	const initial = props.initialImage ?? 1;
+	const startIndex =
+		Number.isInteger(initial) && initial > 0 && initial <= count() ? initial - 1 : 0;
+	const [index, setIndex] = createSignal(startIndex);
 
 	onSettled(() => {
 		if (count() < 2) return;
 		carousel = EmblaCarousel(viewport, {
 			align: 'start',
+			startIndex,
 			loop: true,
 			breakpoints: { '(prefers-reduced-motion: reduce)': { duration: 0 } }
 		});
-		carousel.on('select', (api) => setIndex(api.selectedScrollSnap()));
+		carousel.on('select', (api) => {
+			const selected = api.selectedScrollSnap();
+			setIndex(selected);
+			props.onSelect?.(selected);
+		});
 		return () => carousel?.destroy();
 	});
 
@@ -32,61 +42,64 @@ export default function Gallery(props: {
 		event.preventDefault();
 	}
 
-	return (
-		<div
-			class="relative mb-5 overflow-hidden rounded-md"
-			role="group"
-			aria-label={props.item.title}
-			onKeyDown={keydown}
-		>
+	function Slides() {
+		return (
 			<div
 				ref={(el) => {
 					viewport = el;
 				}}
 				class="overflow-hidden"
 			>
-				<div class={['flex touch-pan-y', props.href ? 'h-48' : 'h-[40vh]']}>
+				<div
+					class={['flex touch-pan-y', props.href ? 'h-48' : 'gallery-full']}
+					style={{ transform: startIndex ? `translateX(-${startIndex * 100}%)` : undefined }}
+				>
 					<For
 						each={props.item.coverImages}
 						fallback={<Cover size="card" title={props.item.title} />}
 					>
 						{(image, i) => (
-							<div
-								class="h-full min-w-0 flex-[0_0_100%]"
-								aria-hidden={index() !== i() ? 'true' : 'false'}
-							>
-								<Show
-									when={props.href}
-									fallback={
-										<Cover
-											image={image}
-											title={props.item.title}
-											size="full"
-											priority={i() === 0}
-											lazy={i() > 0}
-										/>
-									}
-								>
-									<a
-										href={props.href}
-										draggable={false}
-										tabindex={index() === i() ? 0 : -1}
-										class="block size-full"
-									>
-										<Cover
-											image={image}
-											title={props.item.title}
-											size="card"
-											lazy={props.lazy || i() > 0}
-										/>
-									</a>
-								</Show>
+							<div class="min-w-0 flex-[0_0_100%]" aria-hidden={index() !== i() ? 'true' : 'false'}>
+								<Cover
+									image={image}
+									title={props.item.title}
+									size={props.href ? 'card' : 'full'}
+									priority={!props.href && i() === startIndex}
+									lazy={props.lazy || i() !== startIndex}
+								/>
 							</div>
 						)}
 					</For>
 				</div>
 			</div>
+		);
+	}
+
+	return (
+		<div
+			class="gallery relative overflow-hidden rounded-md"
+			role="group"
+			aria-label={props.item.title}
+			onKeyDown={keydown}
+		>
+			{/* Keep keyboard focus on a single link while the slides move underneath it. */}
+			<Show when={!!props.href} fallback={<Slides />}>
+				<a
+					href={props.href}
+					aria-label={props.item.title}
+					draggable={false}
+					class="block rounded-md focus-visible:-outline-offset-2"
+				>
+					<Slides />
+				</a>
+			</Show>
 			<Show when={count() > 1}>
+				<span
+					aria-hidden="true"
+					class="pointer-events-none absolute right-2.5 bottom-2.5 rounded-md bg-gray-950/70 px-2 py-0.75 text-xs text-white tabular-nums"
+				>
+					{index() + 1} / {count()}
+				</span>
 				<button
 					type="button"
 					aria-label="上一张"

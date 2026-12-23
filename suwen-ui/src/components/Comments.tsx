@@ -195,7 +195,7 @@ export default function Comments(props: Props) {
 	}
 
 	return (
-		<section class="mx-auto mt-12 max-w-4xl scroll-mt-4" id="comments">
+		<section class="mt-12 scroll-mt-4" id="comments">
 			<h2 class="mb-8 border-b pb-2 text-lg font-medium text-gray-900">
 				{props.comments ? `${props.comments.length} 条评论` : '评论'}
 			</h2>

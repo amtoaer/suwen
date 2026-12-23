@@ -1,3 +1,20 @@
+.article-actions {
+	@apply mt-4;
+}
+/* Leave space for the controls beside the text, even at larger font sizes. */
+@container (width >= 59rem) {
+	.article-actions {
+		@apply absolute top-0 right-full mt-0 h-full;
+		padding-right: clamp(1rem, (100vw - 64rem) / 2, 3.5rem);
+	}
+	.article-actions > div {
+		@apply sticky top-2/3 flex-col;
+	}
+	.article-action {
+		@apply flex-col;
+	}
+}
+
 .article-summary {
 	@apply my-8 rounded-lg border bg-gray-50 px-4 sm:px-6;
 }

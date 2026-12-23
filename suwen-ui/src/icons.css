@@ -17,20 +17,17 @@
 [data-icon='bookImage'] {
 	mask-image: url('lucide-static/icons/book-image.svg');
 }
+[data-icon='bookText'] {
+	mask-image: url('lucide-static/icons/book-text.svg');
+}
 [data-icon='chevronDown'] {
 	mask-image: url('lucide-static/icons/chevron-down.svg');
 }
 [data-icon='chevronRight'] {
 	mask-image: url('lucide-static/icons/chevron-right.svg');
 }
-[data-icon='circlePlus'] {
-	mask-image: url('lucide-static/icons/circle-plus.svg');
-}
 [data-icon='eye'] {
 	mask-image: url('lucide-static/icons/eye.svg');
-}
-[data-icon='languages'] {
-	mask-image: url('lucide-static/icons/languages.svg');
 }
 [data-icon='messageCircle'] {
 	mask-image: url('lucide-static/icons/message-circle.svg');

@@ -89,6 +89,10 @@ test('sorting and tags preserve encoded names and work with browser history', as
 	await expect(page.locator('main h3').first()).toHaveText('素文札记');
 	await page.locator('nav').getByText('归档').click();
 	await expect(page.getByText('2025 年')).toBeVisible();
+	await expect(page.locator('main time').first()).toHaveText('04/18');
+	await expect(page.locator('main time').first()).toHaveAttribute('datetime', /^2025-04-18T/);
+	await expect(page.getByText('随笔 & C++ (3)')).toBeHidden();
+	await page.getByText('标签（1）').click();
 	await expect(page.getByText('随笔 & C++ (3)')).toBeVisible();
 	await page.getByText('另一篇文章').click();
 	await expect(page.locator('article h1')).toHaveText('另一篇文章');
@@ -132,9 +136,121 @@ async function expectNoEntry(page: Page) {
 	expect(await page.locator(':root:active-view-transition').count()).toBe(0);
 }
 
+test('desktop home fits eight photos and three cards, sorting keeps the reader in place', async ({
+	page
+}) => {
+	await page.goto('/');
+	const photos = page.locator('main a[href^="/shorts/"]');
+	await expect(photos).toHaveCount(8);
+	expect((await photos.first().boundingBox())!.y).toBe((await photos.last().boundingBox())!.y);
+	const articles = page.locator('main article');
+	await expect(articles.nth(2)).toBeInViewport({ ratio: 1 });
+	expect((await articles.first().boundingBox())!.y).toBe((await articles.nth(2).boundingBox())!.y);
+
+	await page.setViewportSize({ width: 1440, height: 640 });
+	await page.evaluate(() => window.scrollTo({ top: 180, behavior: 'instant' }));
+	const sort = page.getByRole('link', { name: '最热' });
+	const before = (await sort.boundingBox())!.y;
+	await sort.click();
+	await expect(articles.first().getByRole('heading')).toHaveText('没有封面的文章');
+	expect((await sort.boundingBox())!.y).toBe(before);
+	await expectNoEntry(page);
+	await page.goBack();
+	await expect(articles.first().getByRole('heading')).toHaveText('素文札记');
+});
+
+test('the header keeps compact tabs at both avatar sizes', async ({ page }) => {
+	await page.goto('/');
+	const avatar = page.getByRole('banner').getByRole('link', { name: '首页' });
+	const tabs = page.getByRole('navigation', { name: '站点导航' });
+	const tab = tabs.getByRole('link').first();
+	for (const [width, size, gap] of [
+		[1440, 120, 32],
+		[390, 80, 24]
+	]) {
+		await page.setViewportSize({ width, height: 900 });
+		await expect(avatar).toHaveCSS('width', `${size}px`);
+		await expect(tab).toHaveCSS('font-size', '14px');
+		await expect(tab).toHaveCSS('height', '40px');
+		await expect(tab.locator('..')).toHaveCSS('column-gap', `${gap}px`);
+		await expect(tabs.getByTitle(/^匿名用户-/)).toBeVisible();
+		await expect(tabs.getByText(/^匿名用户-/)).toHaveCSS(
+			'position',
+			width === 390 ? 'absolute' : 'static'
+		);
+	}
+});
+
+test('list headings and actions align on phones and desktops', async ({ page }) => {
+	for (const [path, titles] of [
+		['/', ['图文', '文章']],
+		['/shorts', ['图文']],
+		['/archives', ['归档']],
+		['/tags/' + encodeURIComponent('随笔 & C++'), ['随笔 & C++']]
+	] as const) {
+		await page.goto(path);
+		const headings = page.locator('main .section-heading');
+		await expect(headings).toHaveText([...titles]);
+		for (const width of [390, 1440]) {
+			await page.setViewportSize({ width, height: 900 });
+			for (const heading of await headings.all()) {
+				const row = heading.locator('..');
+				await expect(row).toHaveCSS('height', '40px');
+				await expect(heading).toHaveCSS('font-size', width === 390 ? '18px' : '20px');
+				const action = row.locator('.section-action').last();
+				await expect(action).toHaveCSS('font-size', '14px');
+				const left = (await heading.boundingBox())!;
+				const right = (await action.boundingBox())!;
+				expect(right.y + right.height / 2).toBe(left.y + left.height / 2);
+				if (path === '/archives') {
+					await action.click();
+					expect(await action.boundingBox()).toEqual(right);
+					expect((await page.locator('details a').first().boundingBox())!.x).toBe(left.x);
+					await action.click();
+				}
+			}
+		}
+	}
+});
+
+test('the first keyboard shortcut skips straight to articles', async ({ page }) => {
+	await page.goto('/');
+	await page.keyboard.press('Tab');
+	await expect(page.getByText('跳到文章')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(page.locator('#posts')).toBeFocused();
+});
+
+test('the sidebar wraps long headings and scrolls independently to the active section', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1280, height: 500 });
+	await page.goto('/articles/second');
+	const nav = page.locator('aside nav');
+	const entry = nav.locator('a[href="#section-12"]');
+	await expect(entry).toHaveText(/（已过时）$/);
+	await expect(page.locator('.article-body')).toHaveCSS('width', '896px');
+	await expect(nav).toHaveCSS('width', '136px');
+	expect((await entry.boundingBox())!.height).toBeGreaterThan(40);
+	await expect(entry).not.toBeInViewport();
+	const heading = page.locator('.article-body #section-12');
+	await heading.evaluate((node) => node.scrollIntoView({ behavior: 'instant' }));
+	await expect(entry).toHaveAttribute('aria-current', 'location');
+	await expect(entry).toBeInViewport({ ratio: 0.98 });
+	expect(await nav.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+	expect((await heading.boundingBox())!.y).toBeCloseTo(16, 0);
+
+	await page.addStyleTag({ content: 'html { font-size: 32px }' });
+	await expect(nav).toBeHidden();
+	await expect(page.locator('summary')).toHaveText('文章目录');
+	await expect(page.locator('summary')).toBeVisible();
+	expect((await page.getByLabel('跳转到评论').boundingBox())!.x).toBeGreaterThanOrEqual(0);
+});
+
 test('preloaded pages bring back only the hidden part of the header and skip in-page links', async ({
 	page
 }) => {
+	await page.setViewportSize({ width: 1440, height: 820 });
 	await page.goto('/');
 	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
 	const progress = page.getByRole('progressbar');
@@ -315,6 +431,7 @@ test('opening a gallery from home shows the full images without reloading', asyn
 	const image = gallery.locator('[aria-hidden="false"] img');
 	await expect(image).toBeVisible();
 	await expect(image).toHaveJSProperty('naturalWidth', 640);
+	await gallery.hover();
 	await gallery.getByRole('button', { name: '下一张' }).click();
 	await expect(image).toHaveAttribute('src', '/uploads/1.svg');
 	await expect(image).toHaveJSProperty('naturalWidth', 640);
@@ -325,13 +442,52 @@ test('gallery buttons stay on the list and the detail view supports keyboard nav
 }) => {
 	await page.goto('/shorts');
 	const gallery = page.getByRole('group', { name: '山间小路' });
+	await expect(page.getByText('最多评论')).toHaveCount(0);
+	await expect(page.locator('main article p').first()).toHaveText('图文正文');
+	await expect(gallery.getByRole('button', { name: '下一张' })).toHaveCSS('opacity', '0');
+	await gallery.hover();
+	await expect(gallery.getByRole('button', { name: '下一张' })).toHaveCSS('opacity', '1');
 	await gallery.getByRole('button', { name: '下一张' }).click();
 	await expect(gallery.locator('[aria-live]')).toContainText('第 2 张');
+	await expect(gallery.getByText('2 / 3')).toBeVisible();
 	await expect(page).toHaveURL(/\/shorts$/);
 	await page.getByText('山间小路', { exact: true }).click();
+	await expect(page).toHaveURL(/\/shorts\/walk\?image=2$/);
+	await expect(page.locator('.site-tab[aria-current="location"]')).toHaveText('图文');
 	await expect(page.getByText('图文正文')).toBeVisible();
+	await expect(gallery.locator('[aria-hidden="false"] img')).toHaveAttribute(
+		'src',
+		'/uploads/1.svg'
+	);
 	await gallery.getByRole('button', { name: '上一张' }).press('ArrowLeft');
-	await expect(gallery.locator('[aria-live]')).toContainText('第 3 张');
+	await expect(gallery.locator('[aria-live]')).toContainText('第 1 张');
+});
+
+test('keyboard navigation keeps a single gallery link focused and opens the selected photo', async ({
+	page
+}) => {
+	await page.goto('/shorts?sort=top-comments');
+	await expect(page.locator('main nav [aria-current]')).toHaveText('最新');
+	const gallery = page.getByRole('group', { name: '山间小路' });
+	const link = gallery.getByRole('link');
+	await link.focus();
+	await page.keyboard.press('ArrowLeft');
+	await expect(link).toBeFocused();
+	await expect(link).toHaveAttribute('href', '/shorts/walk?image=3');
+	await expect(gallery.getByRole('button', { name: '上一张' })).toHaveCSS('opacity', '1');
+	await page.keyboard.press('Tab');
+	await expect(gallery.getByRole('button', { name: '上一张' })).toBeFocused();
+	await page.keyboard.press('Shift+Tab');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/\/shorts\/walk\?image=3$/);
+	await expect(gallery.getByText('3 / 3')).toBeVisible();
+	await page.reload();
+	await expect(gallery.locator('[aria-hidden="false"] img')).toHaveAttribute(
+		'src',
+		'/uploads/2.svg'
+	);
+	await page.goto('/shorts/walk?image=99');
+	await expect(gallery.getByText('1 / 3')).toBeVisible();
 });
 
 test.describe('mobile', () => {
@@ -349,6 +505,33 @@ test.describe('mobile', () => {
 		await cdp.detach();
 	}
 
+	test('home keeps one gallery row above the sortable article list', async ({ page }) => {
+		await page.goto('/');
+		const gallery = page.locator('main a[href^="/shorts/"]:visible');
+		await expect(gallery).toHaveCount(4);
+		expect((await gallery.first().boundingBox())!.y).toBe((await gallery.last().boundingBox())!.y);
+		await expect(page.getByRole('link', { name: '全部', exact: true })).toHaveAttribute(
+			'href',
+			'/shorts'
+		);
+		await expect(page.locator('main h2')).toHaveText(['图文', '文章']);
+		await expect(page.locator('footer')).not.toContainText('开发进度');
+
+		const first = page.locator('main article').first();
+		const title = first.getByRole('heading');
+		await expect(title).toBeInViewport();
+		const cover = (await first.getByRole('img').boundingBox())!;
+		const heading = (await title.boundingBox())!;
+		expect(cover.x).toBeGreaterThan(heading.x + heading.width);
+		await page.getByRole('link', { name: '最热' }).tap();
+		await expect(title).toHaveText('没有封面的文章');
+		await expect(first.getByRole('img')).toHaveCount(0);
+		await page.goBack();
+		await expect(title).toHaveText('素文札记');
+		await page.touchscreen.tap(cover.x + cover.width / 2, cover.y + cover.height / 2);
+		await expect(page.locator('article h1')).toHaveText('素文札记');
+	});
+
 	test('the summary opens in place and keeps the label color and contents button fixed', async ({
 		page
 	}) => {
@@ -358,15 +541,18 @@ test.describe('mobile', () => {
 		const contents = page.getByRole('button', { name: '打开文章目录' });
 		await expect(contents).toBeInViewport();
 		await expect(summary).toHaveAttribute('aria-expanded', 'false');
+		await expect(summary.getByText('展开')).toBeVisible();
 		await expect(text).toBeHidden();
 		const position = await contents.boundingBox();
 		const color = await summary.evaluate((el) => getComputedStyle(el).color);
-		await summary.tap();
+		await summary.getByText('展开').tap();
 		await expect(summary).toHaveAttribute('aria-expanded', 'true');
+		await expect(summary.getByText('收起')).toBeVisible();
 		await expect(text).toBeInViewport();
 		await expect(summary).toHaveCSS('color', color);
 		expect(await contents.boundingBox()).toEqual(position);
 		await summary.locator('[data-icon="chevronDown"]').tap();
+		await expect(summary.getByText('展开')).toBeVisible();
 		await expect(text).toBeHidden();
 		await expect(summary).toHaveCSS('color', color);
 	});
@@ -394,18 +580,43 @@ test.describe('mobile', () => {
 		await expect(trigger).toBeInViewport();
 	});
 
-	test('touch gestures and article controls fit the viewport', async ({ page }) => {
-		await page.goto('/shorts/walk');
-		await expect(page.locator('[data-icon="circlePlus"]')).toBeHidden();
-		const gallery = page.getByRole('group', { name: '山间小路' });
+	test('a single photo uses its own aspect ratio', async ({ page }) => {
+		await page.goto('/shorts/pines');
+		const gallery = page.getByRole('group', { name: '松林' });
 		const box = (await gallery.boundingBox())!;
-		expect(box.height).toBeCloseTo(844 * 0.4, 0);
+		expect(box.height).toBeCloseTo((box.width * 360) / 640, 0);
+		expect(box.height).toBeLessThanOrEqual(844 * 0.4);
+	});
+
+	test('swiping between landscape and portrait photos keeps the story in place', async ({
+		page
+	}) => {
+		await page.route('**/uploads/1.svg', (route) =>
+			route.fulfill({
+				contentType: 'image/svg+xml',
+				body: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="800"></svg>'
+			})
+		);
+		await page.goto('/shorts/walk');
+		const gallery = page.getByRole('group', { name: '山间小路' });
+		await expect(gallery.getByRole('button', { name: '下一张' })).toHaveCSS('opacity', '1');
+		const photo = gallery.locator('[aria-hidden="false"] img');
+		await expect(photo).toHaveJSProperty('naturalHeight', 360);
+		const title = page.locator('article h1');
+		const before = (await title.boundingBox())!.y;
+		const box = (await gallery.boundingBox())!;
 		const y = box.y + box.height / 3;
 		await swipe(
 			page,
 			[310, 260, 205, 160, 110, 60].map((x) => ({ x, y }))
 		);
 		await expect(gallery.locator('[aria-live]')).toContainText('第 2 张');
+		await expect(photo).toHaveJSProperty('naturalHeight', 800);
+		expect((await gallery.boundingBox())!.height).toBe(box.height);
+		expect((await title.boundingBox())!.y).toBe(before);
+	});
+
+	test('touch gestures and article controls fit the viewport', async ({ page }) => {
 		await page.goto('/articles/first');
 		const trigger = page.getByRole('button', { name: '打开文章目录' });
 		const sheet = page.getByRole('dialog', { name: '文章目录' });
@@ -479,6 +690,8 @@ test('the Rust gateway serves the feed, sitemap and hashed frontend styles', asy
 	expect(style.headers()['content-type']).toContain('text/css');
 	expect(style.headers()['cache-control']).toContain('immutable');
 	await expect(page.locator('[data-icon="rss"]')).toHaveCSS('mask-image', /url\(/);
-	await expect(page.locator('[data-icon="circlePlus"]')).toBeVisible();
+	await expect(
+		page.locator('[data-icon="circlePlus"], [data-icon="bell"], [data-icon="languages"]')
+	).toHaveCount(0);
 	await expect(page.getByRole('link', { name: '示例站点' })).toHaveCount(2);
 });

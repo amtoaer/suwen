@@ -27,9 +27,12 @@ function ArticleSummary(props: { text: string }) {
 			>
 				<Icon name="sparkles" class="size-[15px] text-red-500" />
 				文章摘要
+				<span class="ml-auto" aria-hidden="true">
+					{expanded() ? '收起' : '展开'}
+				</span>
 				<Icon
 					name="chevronDown"
-					class="ml-auto size-3.5 group-aria-expanded:rotate-180 motion-safe:transition-transform motion-safe:duration-200"
+					class="size-3.5 group-aria-expanded:rotate-180 motion-safe:transition-transform motion-safe:duration-200"
 				/>
 			</button>
 			<div id="article-summary-text">
@@ -106,9 +109,9 @@ function Reading(props: {
 	}
 
 	return (
-		<>
+		<div class="mx-auto max-w-4xl">
 			<PageHead title={props.post.title} description={props.post.intro || props.post.summary} />
-			<article class="prose mx-auto max-w-4xl prose-video:rounded-md prose-img:rounded-md">
+			<article class="prose max-w-none prose-video:rounded-md prose-img:rounded-md">
 				<h1 class="text-center text-xl max-sm:mb-3 max-sm:text-balance sm:text-3xl">
 					{props.post.title}
 				</h1>
@@ -143,8 +146,8 @@ function Reading(props: {
 							<div innerHTML={articleHtml(props.post)} />
 						</NoHydration>
 					</div>
-					<aside class="not-prose mt-4 lg:absolute lg:top-0 lg:right-full lg:mt-0 lg:h-full lg:pr-4 xl:pr-14">
-						<div class="flex justify-center gap-4 lg:sticky lg:top-2/3 lg:flex-col">
+					<aside class="article-actions not-prose">
+						<div class="flex justify-center gap-4">
 							<button
 								type="button"
 								class="article-action"
@@ -170,7 +173,7 @@ function Reading(props: {
 				</div>
 			</article>
 			<Comments path={`${path()}/comments`} comments={comments()} update={setComments} />
-		</>
+		</div>
 	);
 }
 

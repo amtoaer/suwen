@@ -1,5 +1,5 @@
 import { Portal } from '@solidjs/web';
-import { createSignal, For, onSettled, Show } from 'solid-js';
+import { createEffect, createSignal, For, onSettled, Show } from 'solid-js';
 import type { TocItem } from '../lib/type';
 import Icon from './Icon';
 
@@ -7,6 +7,19 @@ export default function Contents(props: { headings: TocItem[] }) {
 	const [active, setActive] = createSignal('');
 	const [mobile, setMobile] = createSignal(false);
 	let compact!: HTMLDetailsElement;
+	let sidebar!: HTMLElement;
+
+	function revealCurrent() {
+		const link = sidebar.querySelector('[aria-current]');
+		if (!link || !sidebar.clientHeight) return;
+		const row = link.getBoundingClientRect();
+		const box = sidebar.getBoundingClientRect();
+		// Scroll only the outline. scrollIntoView could move the article as well.
+		if (row.top < box.top || row.bottom > box.bottom) {
+			sidebar.scrollTop += (row.top + row.bottom - box.top - box.bottom) / 2;
+		}
+	}
+	createEffect(active, revealCurrent);
 
 	onSettled(() => {
 		const phone = window.matchMedia('(width < 40rem) and (scripting: enabled)');
@@ -28,20 +41,29 @@ export default function Contents(props: { headings: TocItem[] }) {
 			setActive(headings[start - 1]?.id || '');
 		}
 		update();
+		const observer = new ResizeObserver(revealCurrent);
+		observer.observe(sidebar);
 		window.addEventListener('scroll', update, { passive: true });
 		window.addEventListener('resize', update);
 		return () => {
+			observer.disconnect();
 			phone.removeEventListener('change', resize);
 			window.removeEventListener('scroll', update);
 			window.removeEventListener('resize', update);
 		};
 	});
 
-	function Links(options: { sheet?: boolean; onSelect?: () => void }) {
+	function Links(options: { sheet?: boolean; sidebar?: boolean; onSelect?: () => void }) {
 		return (
 			<nav
+				ref={(el) => {
+					if (options.sidebar) sidebar = el;
+				}}
 				aria-label="文章目录"
-				class={options.sheet ? 'sheet-links' : 'max-h-[80vh] space-y-1 overflow-y-auto'}
+				class={[
+					options.sheet ? 'sheet-links' : 'max-h-[80vh] space-y-1 overflow-y-auto',
+					options.sidebar && 'sticky top-8'
+				]}
 			>
 				<For each={props.headings}>
 					{(item) => (
@@ -55,7 +77,7 @@ export default function Contents(props: { headings: TocItem[] }) {
 							class={[
 								options.sheet
 									? 'flex min-h-11 items-center rounded-md border-l-[3px] py-2 pr-2 text-[15px] leading-relaxed text-balance'
-									: 'block truncate border-l-2 py-1 text-sm',
+									: 'block border-l-2 py-1 pr-1 text-sm leading-[1.55] text-balance',
 								'no-underline transition-colors',
 								active() === item.id
 									? 'border-red-500 bg-red-50 text-red-600'
@@ -189,10 +211,8 @@ export default function Contents(props: { headings: TocItem[] }) {
 
 	return (
 		<>
-			<aside class="absolute top-0 left-full hidden h-full w-[min(20rem,calc((100vw-56rem)/2-1.5rem))] pl-8 xl:block">
-				<div class="sticky top-8">
-					<Links />
-				</div>
+			<aside class="absolute top-0 left-full hidden h-full w-[min(20rem,calc((100vw-100%)/2-1.5rem))] pl-8 xl:@min-[60rem]:block">
+				<Links sidebar />
 			</aside>
 			<Show
 				when={mobile()}
@@ -201,7 +221,7 @@ export default function Contents(props: { headings: TocItem[] }) {
 						ref={(el) => {
 							compact = el;
 						}}
-						class="inline-contents my-6 rounded-md border px-3 py-2 text-sm xl:hidden"
+						class="inline-contents my-6 rounded-md border px-3 py-2 text-sm xl:@min-[60rem]:hidden"
 					>
 						<summary class="cursor-pointer">文章目录</summary>
 						<Links

@@ -2,8 +2,9 @@ import { useLocation } from '@solidjs/router';
 import { For } from 'solid-js';
 import { sortFrom, sorts } from '../lib/data';
 
-export default function SortBar() {
+export default function SortBar(props: { options?: typeof sorts }) {
 	const location = useLocation();
+	const selected = () => sortFrom(location.search, props.options);
 	function href(sort: string) {
 		const params = new URLSearchParams(location.search);
 		if (sort) params.set('sort', sort);
@@ -12,18 +13,14 @@ export default function SortBar() {
 	}
 
 	return (
-		<nav class="mb-6 flex gap-2 sm:gap-4" aria-label="排序">
-			<For each={sorts}>
+		<nav class="flex flex-wrap justify-end gap-x-4 sm:gap-x-6" aria-label="排序">
+			<For each={props.options ?? sorts}>
 				{(item) => (
 					<a
 						href={href(item.value)}
-						aria-current={sortFrom(location.search) === item.value ? 'true' : undefined}
-						class={[
-							'rounded-full px-3 py-2 text-sm font-medium transition-colors sm:px-4',
-							sortFrom(location.search) === item.value
-								? 'bg-gray-900 text-white'
-								: 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-						]}
+						noscroll
+						aria-current={selected() === item.value ? 'true' : undefined}
+						class="section-action aria-current:text-accent -mx-2 px-2 aria-current:font-semibold"
 					>
 						{item.name}
 					</a>

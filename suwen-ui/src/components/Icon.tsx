@@ -1,15 +1,14 @@
-type IconName =
+export type IconName =
 	| 'archive'
 	| 'arrowLeft'
 	| 'arrowRight'
 	| 'arrowUpToLine'
 	| 'bell'
 	| 'bookImage'
+	| 'bookText'
 	| 'chevronDown'
 	| 'chevronRight'
-	| 'circlePlus'
 	| 'eye'
-	| 'languages'
 	| 'messageCircle'
 	| 'messageSquare'
 	| 'messageSquareCode'
