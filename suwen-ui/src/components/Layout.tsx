@@ -1,14 +1,12 @@
 import { Link } from '@solidjs/meta';
-import { useLocation, useRouteMatches } from '@solidjs/router';
+import { useLocation } from '@solidjs/router';
 import {
 	createEffect,
 	createMemo,
 	For,
 	isPending,
-	onCleanup,
 	onSettled,
 	Show,
-	untrack,
 	useContext,
 	type ParentProps
 } from 'solid-js';
@@ -106,57 +104,56 @@ function Header() {
 }
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const supportsCrossfade = () => typeof document.startViewTransition === 'function';
 
-function createPageLocation() {
-	const location = useLocation();
-	const matches = useRouteMatches();
+function animatePage(layout: HTMLElement, main: HTMLElement, from: number) {
+	// Leave restored history positions and links into the middle of a page alone.
+	if (window.scrollY !== 0) return;
 
-	return createMemo<{ pathname: string; search: string }>((previous) => {
-		const { pathname, search } = location;
-		if (previous?.pathname === pathname && previous.search === search) return previous;
-		const next = { pathname, search };
-		if (import.meta.env.SSR || !previous || !supportsCrossfade() || reducedMotion()) {
-			return next;
-		}
+	const headerHeight = main.offsetTop;
+	const headerVisible = from < headerHeight;
+	const duration = 300;
+	const easing = 'cubic-bezier(0.25, 0.5, 0.25, 1)';
 
-		// Wait for the route's cached queries and lazy module before freezing the old viewport.
-		const { route, params } = matches().at(-1)!;
-		const { component } = route;
-		const data = untrack(() => route.preload?.({ params, location, intent: 'navigate' }));
-		const code =
-			component && 'preload' in component && typeof component.preload === 'function'
-				? component.preload()
-				: undefined;
-
-		// The template reads this memo, holding Solid's commit until the old snapshot is taken.
-		// The browser can capture the new viewport once the router has also reset the scroll.
-		let cancelled = false;
-		let view: ViewTransition | undefined;
-		const updated = new Promise<void>((resolve) => {
-			onSettled(resolve);
-			onCleanup(() => {
-				cancelled = true;
-				view?.skipTransition();
-				resolve();
-			});
-		});
-		return Promise.all([data, code]).then(() => {
-			if (cancelled) return next;
-			return new Promise<typeof next>((resolve) => {
-				view = document.startViewTransition(() => {
-					resolve(next);
-					return updated;
-				});
-			});
-		});
-	});
+	// Once the navigation has left the viewport, the whole page enters as one.
+	const enter = (headerVisible ? main : layout).animate(
+		[
+			{ opacity: 0.35, transform: 'translateY(8px)' },
+			{ opacity: 1, transform: 'none' }
+		],
+		{ duration, easing }
+	);
+	// A partially visible header starts exactly where it was before the scroll reset.
+	const restore =
+		headerVisible && from > 0
+			? layout.animate(
+					{ transform: [`translateY(-${from}px)`, 'none'] },
+					{ duration: 100 + duration * Math.sqrt(from / headerHeight), easing }
+				)
+			: undefined;
+	return () => {
+		enter.cancel();
+		restore?.cancel();
+	};
 }
 
 function Page(props: ParentProps) {
-	const current = createPageLocation();
+	const location = useLocation();
+	const current = createMemo(() => ({ pathname: location.pathname, search: location.search }));
 	let progress!: HTMLDivElement;
+	let layout!: HTMLDivElement;
 	let main!: HTMLElement;
+	let lastScroll = 0;
+
+	// Keep tracking the visible page while the next route is pending. The router
+	// restores scroll during commit, before the browser dispatches its scroll event.
+	onSettled(() => {
+		function rememberScroll() {
+			lastScroll = window.scrollY;
+		}
+		rememberScroll();
+		window.addEventListener('scroll', rememberScroll, { passive: true });
+		return () => window.removeEventListener('scroll', rememberScroll);
+	});
 
 	// Preloaded pages can commit without a pending frame. Ignore hydration and hash-only jumps.
 	createEffect(
@@ -167,13 +164,7 @@ function Page(props: ParentProps) {
 			progress.hidden = reduced && page !== null;
 			if (page === null || reduced) return;
 
-			const enter = main.animate(
-				[
-					{ opacity: supportsCrossfade() ? 1 : 0.35, transform: 'translateY(6px)' },
-					{ opacity: 1, transform: 'none' }
-				],
-				{ duration: 240, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' }
-			);
+			const cancelEntry = animatePage(layout, main, lastScroll);
 			// Start from the current CSS loading animation, even on slow requests.
 			const finish = progress.animate(
 				[
@@ -186,7 +177,7 @@ function Page(props: ParentProps) {
 				progress.hidden = true;
 			};
 			return () => {
-				enter.cancel();
+				cancelEntry?.();
 				finish.onfinish = null;
 				finish.cancel();
 			};
@@ -204,23 +195,32 @@ function Page(props: ParentProps) {
 				role="progressbar"
 				aria-label="加载中"
 			/>
-			<main
+			<div
 				ref={(el) => {
-					main = el;
+					layout = el;
 				}}
-				class="px-4 py-3 sm:px-8"
+				class="mx-auto flex min-h-screen max-w-5xl flex-col"
 			>
-				<Show when={current().pathname === '/'}>
-					<div class="mt-1 mb-7 rounded-md bg-red-50 px-4 py-4 text-sm sm:px-8">
-						该博客系统正在开发中，开发进度见{' '}
-						<a href={repository} class="text-red-500 hover:underline">
-							GitHub
-						</a>
-						。
-					</div>
-				</Show>
-				{props.children}
-			</main>
+				<Header />
+				<main
+					ref={(el) => {
+						main = el;
+					}}
+					class="px-4 py-3 sm:px-8"
+				>
+					<Show when={current().pathname === '/'}>
+						<div class="mt-1 mb-7 rounded-md bg-red-50 px-4 py-4 text-sm sm:px-8">
+							该博客系统正在开发中，开发进度见{' '}
+							<a href={repository} class="text-red-500 hover:underline">
+								GitHub
+							</a>
+							。
+						</div>
+					</Show>
+					{props.children}
+				</main>
+				<Footer />
+			</div>
 		</>
 	);
 }
@@ -254,11 +254,7 @@ export default function Layout(props: ParentProps) {
 		<ResultView result={site()}>
 			{(data) => (
 				<SiteContext value={{ site: data, ...session }}>
-					<div class="mx-auto flex min-h-screen max-w-5xl flex-col">
-						<Header />
-						<Page>{props.children}</Page>
-						<Footer />
-					</div>
+					<Page>{props.children}</Page>
 				</SiteContext>
 			)}
 		</ResultView>

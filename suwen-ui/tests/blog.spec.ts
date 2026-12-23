@@ -94,40 +94,69 @@ test('sorting and tags preserve encoded names and work with browser history', as
 	await expect(page.locator('article h1')).toHaveText('另一篇文章');
 });
 
-// Capture the first frame with both snapshots, even if the test runner is busy during the fade.
-async function crossfadeFrame(page: Page) {
+// Inspect the keyframes so the assertion doesn't depend on when the runner catches the motion.
+async function pageEntry(page: Page) {
 	const frame = await page.waitForFunction(() => {
-		const layers = document.getAnimations().map((a) => (a.effect as KeyframeEffect)?.pseudoElement);
-		if (!layers.includes('::view-transition-new(root)')) return;
+		function motion(element: Element) {
+			const effect = element.getAnimations()[0]?.effect as KeyframeEffect | undefined;
+			if (!effect) return null;
+			const [start, end] = effect.getKeyframes();
+			return {
+				y: new DOMMatrix(String(start.transform)).m42,
+				opacity: 'opacity' in start ? [Number(start.opacity), Number(end.opacity)] : null,
+				duration: effect.getTiming().duration
+			};
+		}
+		const main = document.querySelector('main')!;
+		const layout = motion(main.parentElement!);
+		const body = motion(main);
+		if (!layout && !body) return;
 		return {
-			old: layers.includes('::view-transition-old(root)'),
+			layout,
+			body,
+			header: main.offsetTop,
 			progress: !!document.querySelector('[role="progressbar"]')?.getBoundingClientRect().width,
 			scroll: window.scrollY
 		};
 	});
-	return frame.jsonValue();
+	return (await frame.jsonValue())!;
 }
 
-test('preloaded pages crossfade from the bottom of home and in-page links skip the transition', async ({
+const entrance = { y: 8, opacity: [0.35, 1], duration: 300 };
+
+async function expectNoEntry(page: Page) {
+	const active = await page.locator('main').evaluate((main) => {
+		return main.getAnimations().length + main.parentElement!.getAnimations().length;
+	});
+	expect(active).toBe(0);
+	expect(await page.locator(':root:active-view-transition').count()).toBe(0);
+}
+
+test('preloaded pages bring back only the hidden part of the header and skip in-page links', async ({
 	page
 }) => {
 	await page.goto('/');
 	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-	expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
 	const progress = page.getByRole('progressbar');
 	const first = page.getByText('素文札记');
 	await Promise.all([page.waitForResponse('**/api/articles/first'), first.hover()]);
 	await expect(progress).toBeHidden();
 
-	const [frame] = await Promise.all([crossfadeFrame(page), first.click()]);
-	expect(frame).toEqual({ old: true, progress: true, scroll: 0 });
+	const before = await page.evaluate(() => window.scrollY);
+	const [frame] = await Promise.all([pageEntry(page), first.click()]);
+	expect(before).toBeGreaterThan(0);
+	expect(before).toBeLessThan(frame.header);
+	expect(frame.layout).toMatchObject({ y: -before, opacity: null });
+	expect(frame.layout!.duration).toBeCloseTo(
+		100 + entrance.duration * Math.sqrt(before / frame.header)
+	);
+	expect(frame).toMatchObject({ body: entrance, progress: true, scroll: 0 });
 	await expect(progress).toBeHidden();
 
 	await page.getByRole('link', { name: '结尾' }).click();
 	await expect(page).toHaveURL(/#end$/);
-	expect(await page.locator(':root:active-view-transition').count()).toBe(0);
+	await expectNoEntry(page);
 	expect(await progress.isVisible()).toBe(false);
-	expect(await page.locator('main').evaluate((el) => el.getAnimations().length)).toBe(0);
 	await expect(page.locator('html')).toHaveCSS('scroll-behavior', 'smooth');
 	await expect(page.locator('#end')).toBeInViewport();
 });
@@ -141,8 +170,8 @@ test('jumping straight to comments scrolls smoothly and opening the next article
 	await expect(page.locator('html')).toHaveCSS('scroll-behavior', 'smooth');
 	await expect(page.getByPlaceholder('写下你的评论')).toBeInViewport();
 
-	const [frame] = await Promise.all([crossfadeFrame(page), page.getByText('下一篇').click()]);
-	expect(frame).toEqual({ old: true, progress: true, scroll: 0 });
+	const [frame] = await Promise.all([pageEntry(page), page.getByText('下一篇').click()]);
+	expect(frame).toMatchObject({ layout: entrance, body: null, progress: true, scroll: 0 });
 	await expect(page.locator('article h1')).toHaveText('另一篇文章');
 	await expect(page.locator('html')).toHaveCSS('scroll-behavior', 'auto');
 	expect(await page.evaluate(() => window.scrollY)).toBe(0);
@@ -157,18 +186,33 @@ async function openSlowArchives(page: Page) {
 	});
 	await page.getByRole('link', { name: '归档' }).click();
 	await expect(page.getByRole('progressbar')).toBeVisible();
-	expect(await page.locator(':root:active-view-transition').count()).toBe(0);
+	await expectNoEntry(page);
 	await expect(page.getByText('素文札记')).toBeVisible();
 	return response.resolve;
 }
 
-test('slow pages keep the old view interactive until the data is ready to crossfade', async ({
+test('slow pages keep the old view visible and the header stationary at the top', async ({
 	page
 }) => {
 	const release = await openSlowArchives(page);
-	const frame = crossfadeFrame(page);
+	const header = await page.locator('header').elementHandle();
+	const frame = pageEntry(page);
 	release();
-	expect(await frame).toEqual({ old: true, progress: true, scroll: 0 });
+	expect(await frame).toMatchObject({ layout: null, body: entrance, progress: true, scroll: 0 });
+	await expect(page.getByText('2025 年')).toBeVisible();
+	expect(await header!.evaluate((el) => el === document.querySelector('header'))).toBe(true);
+});
+
+test('scrolling past the header while loading brings in the whole page together', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 720 });
+	const release = await openSlowArchives(page);
+	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+	await expect(page.getByRole('navigation', { name: '站点导航' })).not.toBeInViewport();
+	const frame = pageEntry(page);
+	release();
+	expect(await frame).toMatchObject({ layout: entrance, body: null, scroll: 0 });
 	await expect(page.getByText('2025 年')).toBeVisible();
 });
 
@@ -181,9 +225,8 @@ test('reduced motion keeps a static progress bar only while the page is pending'
 	await expect(progress).toHaveCSS('animation-name', 'none');
 	release();
 	await expect(page.getByText('2025 年')).toBeVisible();
-	expect(await page.locator(':root:active-view-transition').count()).toBe(0);
+	await expectNoEntry(page);
 	expect(await progress.isVisible()).toBe(false);
-	expect(await page.locator('main').evaluate((el) => el.getAnimations().length)).toBe(0);
 });
 
 test('preloading, anchors and zoom leave the view count alone, slug navigation resets state', async ({
