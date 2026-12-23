@@ -1,5 +1,6 @@
 @import 'tailwindcss' source('./');
 @import './markdown.css';
+@import './article.css';
 @plugin '@tailwindcss/typography';
 
 @theme {

@@ -1,0 +1,95 @@
+.article-summary {
+	@apply my-8 rounded-lg border bg-gray-50 px-4 sm:px-6;
+}
+.article-summary > button {
+	display: none;
+}
+
+/* Keep the summary readable and the native contents list usable without JavaScript. */
+@media (width < 40rem) and (scripting: enabled) {
+	.article-summary {
+		@apply relative my-4 rounded-l-xs rounded-r-md border-0 bg-[#f6f8fb] px-0;
+	}
+	.article-summary::before {
+		content: '';
+		@apply pointer-events-none absolute inset-y-2.5 left-0 w-[3px] rounded-full bg-red-500;
+	}
+	.article-summary > h3,
+	.inline-contents {
+		display: none;
+	}
+	.article-summary > button {
+		@apply flex min-h-11 pr-3.5 pl-[15px] text-[#3f4f65];
+		-webkit-tap-highlight-color: transparent;
+	}
+	#article-summary-text {
+		display: grid;
+		grid-template-rows: 0fr;
+		visibility: hidden;
+		opacity: 0;
+	}
+	.article-summary > button[aria-expanded='true'] + #article-summary-text {
+		grid-template-rows: 1fr;
+		visibility: visible;
+		opacity: 1;
+	}
+	#article-summary-text > div {
+		@apply overflow-hidden px-[15px] text-[0.90625rem] leading-[1.81] text-pretty text-[#3e5068];
+	}
+	#article-summary-text p {
+		margin: 0;
+	}
+	#article-summary-text p + p {
+		margin-top: 9px;
+	}
+	#article-summary-text p:last-child {
+		padding-bottom: 13px;
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		#article-summary-text {
+			transition:
+				grid-template-rows 200ms cubic-bezier(0.23, 1, 0.32, 1),
+				opacity 160ms ease-out,
+				visibility 200ms;
+		}
+	}
+}
+
+.contents-trigger {
+	@apply fixed right-4 z-30 grid size-[46px] place-items-center rounded-full border bg-white text-slate-700 shadow-md active:bg-red-50;
+	bottom: calc(21px + env(safe-area-inset-bottom));
+	-webkit-tap-highlight-color: transparent;
+}
+html:has(#contents-sheet[open]) {
+	overflow: hidden;
+}
+#contents-sheet {
+	@apply fixed inset-x-0 top-auto bottom-0 m-0 max-h-[min(76dvh,37.5rem)] w-full max-w-none flex-col overflow-hidden rounded-t-[20px] bg-white p-0 open:flex;
+}
+#contents-sheet::backdrop {
+	background: rgb(16 26 43 / 33%);
+}
+.sheet-links {
+	@apply overflow-y-auto overscroll-contain px-2.5 pt-2;
+	padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+}
+@media (prefers-reduced-motion: no-preference) {
+	.contents-trigger {
+		@apply transition-transform active:scale-95;
+	}
+	#contents-sheet {
+		translate: 0 100%;
+		transition:
+			translate 230ms cubic-bezier(0.32, 0.72, 0, 1),
+			overlay 230ms allow-discrete,
+			display 230ms allow-discrete;
+	}
+	#contents-sheet[open] {
+		translate: 0 0;
+	}
+	@starting-style {
+		#contents-sheet[open] {
+			translate: 0 100%;
+		}
+	}
+}

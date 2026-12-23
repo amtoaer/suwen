@@ -337,25 +337,89 @@ test('gallery buttons stay on the list and the detail view supports keyboard nav
 test.describe('mobile', () => {
 	test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
+	async function swipe(page: Page, points: { x: number; y: number }[]) {
+		const cdp = await page.context().newCDPSession(page);
+		for (const [i, point] of points.entries()) {
+			await cdp.send('Input.dispatchTouchEvent', {
+				type: i === 0 ? 'touchStart' : 'touchMove',
+				touchPoints: [point]
+			});
+		}
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+		await cdp.detach();
+	}
+
+	test('the summary opens in place and keeps the label color and contents button fixed', async ({
+		page
+	}) => {
+		await page.goto('/articles/first');
+		const summary = page.getByRole('button', { name: '文章摘要', exact: true });
+		const text = page.getByText('这里是摘要。');
+		const contents = page.getByRole('button', { name: '打开文章目录' });
+		await expect(contents).toBeInViewport();
+		await expect(summary).toHaveAttribute('aria-expanded', 'false');
+		await expect(text).toBeHidden();
+		const position = await contents.boundingBox();
+		const color = await summary.evaluate((el) => getComputedStyle(el).color);
+		await summary.tap();
+		await expect(summary).toHaveAttribute('aria-expanded', 'true');
+		await expect(text).toBeInViewport();
+		await expect(summary).toHaveCSS('color', color);
+		expect(await contents.boundingBox()).toEqual(position);
+		await summary.locator('[data-icon="chevronDown"]').tap();
+		await expect(text).toBeHidden();
+		await expect(summary).toHaveCSS('color', color);
+	});
+
+	test('the contents sheet tracks the current heading and yields to comments', async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 540 });
+		await page.goto('/articles/first');
+		const trigger = page.getByRole('button', { name: '打开文章目录' });
+		const sheet = page.getByRole('dialog', { name: '文章目录' });
+		await trigger.tap();
+		await sheet.getByRole('link', { name: '起点' }).tap();
+		await expect(sheet).toBeHidden();
+		await expect(page.locator('.article-body h2:target')).toHaveText('起点');
+		await trigger.tap();
+		await expect(sheet.getByRole('link', { name: '起点' })).toHaveAttribute(
+			'aria-current',
+			'location'
+		);
+		await page.keyboard.press('Escape');
+		await expect(trigger).toBeFocused();
+		await page.getByLabel('跳转到评论').tap();
+		await expect(page.getByPlaceholder('写下你的评论')).toBeInViewport();
+		await expect(trigger).toBeHidden();
+		await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+		await expect(trigger).toBeInViewport();
+	});
+
 	test('touch gestures and article controls fit the viewport', async ({ page }) => {
 		await page.goto('/shorts/walk');
 		await expect(page.locator('[data-icon="circlePlus"]')).toBeHidden();
 		const gallery = page.getByRole('group', { name: '山间小路' });
 		const box = (await gallery.boundingBox())!;
 		expect(box.height).toBeCloseTo(844 * 0.4, 0);
-		const cdp = await page.context().newCDPSession(page);
 		const y = box.y + box.height / 3;
-		for (const x of [310, 260, 205, 160, 110, 60, 0]) {
-			await cdp.send('Input.dispatchTouchEvent', {
-				type: !x ? 'touchEnd' : x === 310 ? 'touchStart' : 'touchMove',
-				touchPoints: x ? [{ x, y }] : []
-			});
-		}
+		await swipe(
+			page,
+			[310, 260, 205, 160, 110, 60].map((x) => ({ x, y }))
+		);
 		await expect(gallery.locator('[aria-live]')).toContainText('第 2 张');
 		await page.goto('/articles/first');
-		await page.getByText('文章目录').tap();
-		await page.getByRole('navigation', { name: '文章目录' }).getByText('起点').tap();
-		await expect(page.locator('details')).not.toHaveAttribute('open');
+		const trigger = page.getByRole('button', { name: '打开文章目录' });
+		const sheet = page.getByRole('dialog', { name: '文章目录' });
+		await trigger.tap();
+		await expect(sheet).toBeInViewport({ ratio: 1 });
+		const top = (await sheet.boundingBox())!.y;
+		await swipe(
+			page,
+			[12, 30, 60, 100].map((dy) => ({ x: 195, y: top + dy }))
+		);
+		await expect(sheet).toBeHidden();
+		// The first tap after a fast swipe should reopen the sheet.
+		await trigger.tap();
+		await sheet.getByRole('button', { name: '关闭目录' }).tap();
 		await expect(page.getByRole('button', { name: '点赞' })).toBeVisible();
 		await page.getByLabel('跳转到评论').tap();
 		await expect(page.getByPlaceholder('写下你的评论')).toBeInViewport();

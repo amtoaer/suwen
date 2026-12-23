@@ -2,6 +2,7 @@ type IconName =
 	| 'archive'
 	| 'arrowLeft'
 	| 'arrowRight'
+	| 'arrowUpToLine'
 	| 'bell'
 	| 'bookImage'
 	| 'chevronDown'
@@ -17,7 +18,8 @@ type IconName =
 	| 'tag'
 	| 'thumbsUp'
 	| 'trash'
-	| 'triangleAlert';
+	| 'triangleAlert'
+	| 'x';
 
 export default function Icon(props: { name: IconName; class?: string }) {
 	return (

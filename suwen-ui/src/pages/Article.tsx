@@ -10,6 +10,39 @@ import { article, articleHtml, articlePath, articles } from '../lib/data';
 import { SiteContext } from '../lib/site';
 import type { ArticleBySlug, Comment } from '../lib/type';
 
+function ArticleSummary(props: { text: string }) {
+	const [expanded, setExpanded] = createSignal(false);
+	return (
+		<section class="article-summary">
+			<h3 class="flex items-center gap-2 text-lg font-semibold">
+				<Icon name="sparkles" />
+				AI 摘要
+			</h3>
+			<button
+				type="button"
+				class="group w-full items-center gap-1.5 text-sm"
+				aria-expanded={expanded() ? 'true' : 'false'}
+				aria-controls="article-summary-text"
+				onClick={() => setExpanded((open) => !open)}
+			>
+				<Icon name="sparkles" class="size-[15px] text-red-500" />
+				文章摘要
+				<Icon
+					name="chevronDown"
+					class="ml-auto size-3.5 group-aria-expanded:rotate-180 motion-safe:transition-transform motion-safe:duration-200"
+				/>
+			</button>
+			<div id="article-summary-text">
+				<div class="text-gray-600">
+					<For each={props.text.split('\n').filter((line) => line.trim())}>
+						{(line) => <p>{line}</p>}
+					</For>
+				</div>
+			</div>
+		</section>
+	);
+}
+
 function Reading(props: {
 	slug: string;
 	post: ArticleBySlug;
@@ -76,7 +109,9 @@ function Reading(props: {
 		<>
 			<PageHead title={props.post.title} description={props.post.intro || props.post.summary} />
 			<article class="prose mx-auto max-w-4xl prose-video:rounded-md prose-img:rounded-md">
-				<h1 class="text-center text-xl sm:text-3xl">{props.post.title}</h1>
+				<h1 class="text-center text-xl max-sm:mb-3 max-sm:text-balance sm:text-3xl">
+					{props.post.title}
+				</h1>
 				<div class="not-prose flex flex-wrap items-center justify-center gap-4 text-sm text-gray-500">
 					<DateLabel date={props.post.publishedAt} />
 					<Show when={props.post.tags.length}>
@@ -89,24 +124,8 @@ function Reading(props: {
 						{views()}
 					</span>
 				</div>
-				<Show when={props.post.summary}>
-					{(summary) => (
-						<section class="my-8 rounded-lg border bg-gray-50 px-4 sm:px-6">
-							<h3 class="flex items-center gap-2 text-lg font-semibold">
-								<Icon name="sparkles" />
-								AI 摘要
-							</h3>
-							<div class="text-gray-600">
-								<For
-									each={summary()
-										.split('\n')
-										.filter((line) => line.trim())}
-								>
-									{(line) => <p>{line}</p>}
-								</For>
-							</div>
-						</section>
-					)}
+				<Show when={props.post.summary?.trim()}>
+					{(summary) => <ArticleSummary text={summary()} />}
 				</Show>
 				<div class="relative">
 					<Show when={props.post.toc.length}>
