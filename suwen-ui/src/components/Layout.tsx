@@ -5,7 +5,7 @@ import {
 	createMemo,
 	For,
 	isPending,
-	onSettled,
+	onCleanup,
 	Show,
 	useContext,
 	type ParentProps
@@ -119,88 +119,49 @@ function Header() {
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function animatePage(layout: HTMLElement, main: HTMLElement, from: number) {
-	// Leave restored history positions and links into the middle of a page alone.
-	if (window.scrollY !== 0) return;
-
-	const headerHeight = main.offsetTop;
-	const headerVisible = from < headerHeight;
-	const duration = 300;
-	const easing = 'cubic-bezier(0.25, 0.5, 0.25, 1)';
-
-	// Once the navigation has left the viewport, the whole page enters as one.
-	const enter = (headerVisible ? main : layout).animate(
-		[
-			{ opacity: 0.35, transform: 'translateY(8px)' },
-			{ opacity: 1, transform: 'none' }
-		],
-		{ duration, easing }
-	);
-	// A partially visible header starts exactly where it was before the scroll reset.
-	const restore =
-		headerVisible && from > 0
-			? layout.animate(
-					{ transform: [`translateY(-${from}px)`, 'none'] },
-					{ duration: 100 + duration * Math.sqrt(from / headerHeight), easing }
-				)
-			: undefined;
-	return () => {
-		enter.cancel();
-		restore?.cancel();
-	};
-}
-
 function Page(props: ParentProps) {
 	const location = useLocation();
 	const current = createMemo(() => ({ pathname: location.pathname, search: location.search }));
 	let progress!: HTMLDivElement;
-	let layout!: HTMLDivElement;
-	let main!: HTMLElement;
-	let lastScroll = 0;
-	let lastPath = location.pathname;
+	let finishing: Animation | undefined;
 
-	// Keep tracking the visible page while the next route is pending. The router
-	// restores scroll during commit, before the browser dispatches its scroll event.
-	onSettled(() => {
-		function rememberScroll() {
-			lastScroll = window.scrollY;
+	function hideProgress() {
+		progress.hidden = true;
+		if (finishing) {
+			finishing.onfinish = null;
+			finishing.cancel();
+			finishing = undefined;
 		}
-		rememberScroll();
-		window.addEventListener('scroll', rememberScroll, { passive: true });
-		return () => window.removeEventListener('scroll', rememberScroll);
-	});
+	}
 
-	// Preloaded pages can commit without a pending frame. Ignore hydration and hash-only jumps.
+	onCleanup(() => finishing?.cancel());
+
 	createEffect(
-		() => (isPending(current) ? null : current()),
-		(page, previous) => {
-			if (previous === undefined) return;
-			const reduced = reducedMotion();
-			progress.hidden = reduced && page !== null;
-			if (page === null) return;
-			const changedPage = page.pathname !== lastPath;
-			lastPath = page.pathname;
-			if (reduced) return;
+		() => isPending(current),
+		(pending) => {
+			if (pending) {
+				// A fast navigation should neither show the bar nor interrupt a previous fade.
+				const timer = window.setTimeout(() => {
+					if (finishing) hideProgress();
+					progress.hidden = false;
+				}, 150);
+				return () => window.clearTimeout(timer);
+			}
 
-			// Sorting in place keeps both the controls and the header still.
-			const cancelEntry = changedPage ? animatePage(layout, main, lastScroll) : undefined;
-			// Start from the current CSS loading animation, even on slow requests.
-			const finish = progress.animate(
+			if (progress.hidden || finishing) return;
+			if (reducedMotion()) return hideProgress();
+
+			// Fill from the current width over 200ms, then fade for 300ms.
+			finishing = progress.animate(
 				[
-					{ offset: 0.7, transform: 'scaleX(1)', opacity: 1 },
+					{ offset: 0.4, transform: 'scaleX(1)', opacity: 1, easing: 'ease-in-out' },
 					{ transform: 'scaleX(1)', opacity: 0 }
 				],
-				{ duration: 380, easing: 'ease-out' }
+				{ duration: 500, fill: 'forwards' }
 			);
-			finish.onfinish = () => {
-				progress.hidden = true;
-			};
-			return () => {
-				cancelEntry?.();
-				finish.onfinish = null;
-				finish.cancel();
-			};
-		}
+			finishing.onfinish = hideProgress;
+		},
+		{ defer: true }
 	);
 
 	return (
@@ -214,21 +175,9 @@ function Page(props: ParentProps) {
 				role="progressbar"
 				aria-label="加载中"
 			/>
-			<div
-				ref={(el) => {
-					layout = el;
-				}}
-				class="mx-auto flex min-h-screen max-w-5xl flex-col"
-			>
+			<div class="mx-auto flex min-h-screen max-w-5xl flex-col">
 				<Header />
-				<main
-					id="main"
-					tabindex="-1"
-					ref={(el) => {
-						main = el;
-					}}
-					class="@container px-4 py-3 sm:px-8"
-				>
+				<main id="main" tabindex="-1" class="@container px-4 py-3 sm:px-8">
 					{props.children}
 				</main>
 				<Footer />

@@ -98,39 +98,13 @@ test('sorting and tags preserve encoded names and work with browser history', as
 	await expect(page.locator('article h1')).toHaveText('另一篇文章');
 });
 
-// Inspect the keyframes so the assertion doesn't depend on when the runner catches the motion.
-async function pageEntry(page: Page) {
-	const frame = await page.waitForFunction(() => {
-		function motion(element: Element) {
-			const effect = element.getAnimations()[0]?.effect as KeyframeEffect | undefined;
-			if (!effect) return null;
-			const [start, end] = effect.getKeyframes();
-			return {
-				y: new DOMMatrix(String(start.transform)).m42,
-				opacity: 'opacity' in start ? [Number(start.opacity), Number(end.opacity)] : null,
-				duration: effect.getTiming().duration
-			};
-		}
-		const main = document.querySelector('main')!;
-		const layout = motion(main.parentElement!);
-		const body = motion(main);
-		if (!layout && !body) return;
-		return {
-			layout,
-			body,
-			header: main.offsetTop,
-			progress: !!document.querySelector('[role="progressbar"]')?.getBoundingClientRect().width,
-			scroll: window.scrollY
-		};
-	});
-	return (await frame.jsonValue())!;
-}
-
-const entrance = { y: 8, opacity: [0.35, 1], duration: 300 };
-
 async function expectNoEntry(page: Page) {
 	const active = await page.locator('main').evaluate((main) => {
-		return main.getAnimations().length + main.parentElement!.getAnimations().length;
+		return (
+			main.getAnimations().length +
+			main.parentElement!.getAnimations().length +
+			document.querySelector('footer')!.getAnimations().length
+		);
 	});
 	expect(active).toBe(0);
 	expect(await page.locator(':root:active-view-transition').count()).toBe(0);
@@ -247,27 +221,23 @@ test('the sidebar wraps long headings and scrolls independently to the active se
 	expect((await page.getByLabel('跳转到评论').boundingBox())!.x).toBeGreaterThanOrEqual(0);
 });
 
-test('preloaded pages bring back only the hidden part of the header and skip in-page links', async ({
+test('preloaded pages appear immediately without a transition or progress flash', async ({
 	page
 }) => {
 	await page.setViewportSize({ width: 1440, height: 820 });
 	await page.goto('/');
-	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+	await page.evaluate(() => window.scrollTo(0, 1));
 	const progress = page.getByRole('progressbar');
 	const first = page.getByText('素文札记');
 	await Promise.all([page.waitForResponse('**/api/articles/first'), first.hover()]);
 	await expect(progress).toBeHidden();
+	expect(await page.evaluate(() => window.scrollY)).toBe(1);
 
-	const before = await page.evaluate(() => window.scrollY);
-	const [frame] = await Promise.all([pageEntry(page), first.click()]);
-	expect(before).toBeGreaterThan(0);
-	expect(before).toBeLessThan(frame.header);
-	expect(frame.layout).toMatchObject({ y: -before, opacity: null });
-	expect(frame.layout!.duration).toBeCloseTo(
-		100 + entrance.duration * Math.sqrt(before / frame.header)
-	);
-	expect(frame).toMatchObject({ body: entrance, progress: true, scroll: 0 });
-	await expect(progress).toBeHidden();
+	await first.click();
+	await expect(page.locator('article h1')).toHaveText('素文札记');
+	await expectNoEntry(page);
+	expect(await page.evaluate(() => window.scrollY)).toBe(0);
+	expect(await progress.isVisible()).toBe(false);
 
 	await page.getByRole('link', { name: '结尾' }).click();
 	await expect(page).toHaveURL(/#end$/);
@@ -286,9 +256,9 @@ test('jumping straight to comments scrolls smoothly and opening the next article
 	await expect(page.locator('html')).toHaveCSS('scroll-behavior', 'smooth');
 	await expect(page.getByPlaceholder('写下你的评论')).toBeInViewport();
 
-	const [frame] = await Promise.all([pageEntry(page), page.getByText('下一篇').click()]);
-	expect(frame).toMatchObject({ layout: entrance, body: null, progress: true, scroll: 0 });
+	await page.getByText('下一篇').click();
 	await expect(page.locator('article h1')).toHaveText('另一篇文章');
+	await expectNoEntry(page);
 	await expect(page.locator('html')).toHaveCSS('scroll-behavior', 'auto');
 	expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
@@ -307,29 +277,33 @@ async function openSlowArchives(page: Page) {
 	return response.resolve;
 }
 
-test('slow pages keep the old view visible and the header stationary at the top', async ({
-	page
-}) => {
+test('only the progress bar fades when a slow page finishes loading', async ({ page }) => {
 	const release = await openSlowArchives(page);
 	const header = await page.locator('header').elementHandle();
-	const frame = pageEntry(page);
 	release();
-	expect(await frame).toMatchObject({ layout: null, body: entrance, progress: true, scroll: 0 });
 	await expect(page.getByText('2025 年')).toBeVisible();
+	await expectNoEntry(page);
+	const progress = page.getByRole('progressbar');
+	await page.waitForFunction(() => {
+		const bar = document.querySelector('[role="progressbar"]')!;
+		const opacity = Number(getComputedStyle(bar).opacity);
+		return opacity > 0 && opacity < 1;
+	});
+	await expect(progress).toBeHidden();
 	expect(await header!.evaluate((el) => el === document.querySelector('header'))).toBe(true);
 });
 
-test('scrolling past the header while loading brings in the whole page together', async ({
+test('scrolling past the header during loading still switches pages without animation', async ({
 	page
 }) => {
-	await page.setViewportSize({ width: 390, height: 720 });
+	await page.setViewportSize({ width: 390, height: 560 });
 	const release = await openSlowArchives(page);
 	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
 	await expect(page.getByRole('navigation', { name: '站点导航' })).not.toBeInViewport();
-	const frame = pageEntry(page);
 	release();
-	expect(await frame).toMatchObject({ layout: entrance, body: null, scroll: 0 });
 	await expect(page.getByText('2025 年')).toBeVisible();
+	await expectNoEntry(page);
+	expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
 test('reduced motion keeps a static progress bar only while the page is pending', async ({
