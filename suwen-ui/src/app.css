@@ -128,30 +128,6 @@
 	html:has(:target) {
 		scroll-behavior: smooth;
 	}
-	/* The outgoing article can still have a fragment when the router resets scroll. */
-	html:active-view-transition {
-		scroll-behavior: auto;
-	}
-	::view-transition {
-		pointer-events: none;
-	}
-	::view-transition-group(root),
-	::view-transition-old(root),
-	::view-transition-new(root) {
-		animation-duration: 230ms;
-		animation-timing-function: cubic-bezier(0.3, 0.1, 0.25, 1);
-	}
-	/* Keep one live progress bar above the two overlapping pages. */
-	.progress {
-		view-transition-name: progress;
-	}
-	::view-transition-group(progress),
-	::view-transition-new(progress) {
-		animation: none;
-	}
-	::view-transition-old(progress) {
-		display: none;
-	}
 }
 @media (prefers-reduced-motion: reduce) {
 	.progress {
