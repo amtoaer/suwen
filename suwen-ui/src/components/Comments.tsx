@@ -14,7 +14,7 @@ type Props = {
 };
 
 export default function Comments(props: Props) {
-	const { me, refreshIdentity } = useContext(SiteContext);
+	const { me, refreshIdentity, postInteraction } = useContext(SiteContext);
 	const [replyTo, setReplyTo] = createSignal<number | null>(null);
 	const [drafts, setDrafts] = createSignal<Record<number, string>>({});
 	const [busy, setBusy] = createSignal(false);
@@ -37,7 +37,7 @@ export default function Comments(props: Props) {
 		setBusy(true);
 		setFailure('');
 		try {
-			await request<number>(props.path, { method: 'POST', json: { content, parent_id: parentId } });
+			await postInteraction(props.path, { content, parent_id: parentId });
 			setDrafts((prev) => ({ ...prev, [key]: '' }));
 			if (parentId) setReplyTo(null);
 			revalidate(articles.key);

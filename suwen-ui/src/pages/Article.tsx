@@ -52,10 +52,14 @@ function Reading(props: {
 	liked: boolean | null;
 	comments: Comment[] | null;
 }) {
-	const { me, refreshIdentity } = useContext(SiteContext);
+	const { me, refreshIdentity, postInteraction } = useContext(SiteContext);
 	const [views, setViews] = createSignal(() => props.post.viewCount);
 	const [likes, setLikes] = createSignal(() => props.post.likeCount);
-	const [liked, setLiked] = createSignal(() => props.liked);
+	const [liked, setLiked] = createSignal<boolean | null>((previous) => {
+		// A new visitor after session expiry has no likes, even if the account did.
+		const viewer = me();
+		return viewer?.isAnonymous && !viewer.id ? false : (previous ?? props.liked);
+	});
 	const [busy, setBusy] = createSignal(false);
 	const [failure, setFailure] = createSignal('');
 	const [comments, setComments] = createSignal(() => props.comments);
@@ -97,7 +101,7 @@ function Reading(props: {
 			if (!me()) await refreshIdentity();
 			const url = `${path()}/likes` as const;
 			const current = liked() ?? (await request<boolean>(url, { personalized: true }));
-			const count = await request<number>(url, { method: 'POST', json: { like: !current } });
+			const count = await postInteraction(url, { like: !current });
 			setLikes(count);
 			setLiked(!current);
 			await refreshIdentity();

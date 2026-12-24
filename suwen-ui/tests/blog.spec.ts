@@ -204,13 +204,7 @@ test('the account menu explains registration and returns to the current page on 
 	await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('GitHub logout retries on failure and restores the anonymous session and likes', async ({
-	page,
-	baseURL
-}) => {
-	await page.goto('/articles/empty');
-	const trigger = page.getByRole('button', { name: /^账号菜单/ });
-	const anonymous = await trigger.getAttribute('aria-label');
+async function signIn(page: Page, baseURL: string) {
 	// Create a session for the GitHub fixture in the isolated test server.
 	const encode = (data: object) => Buffer.from(JSON.stringify(data)).toString('base64url');
 	const payload = encode({ id: 2, exp: Math.floor(Date.now() / 1000) + 300 });
@@ -218,7 +212,17 @@ test('GitHub logout retries on failure and restores the anonymous session and li
 	const signature = createHmac('sha256', 'suwen-e2e-only').update(token).digest('base64url');
 	await page
 		.context()
-		.addCookies([{ name: 'jwt', value: token + '.' + signature, url: baseURL!, httpOnly: true }]);
+		.addCookies([{ name: 'jwt', value: token + '.' + signature, url: baseURL, httpOnly: true }]);
+}
+
+test('GitHub logout retries on failure and restores the anonymous session and likes', async ({
+	page,
+	baseURL
+}) => {
+	await page.goto('/articles/empty');
+	const trigger = page.getByRole('button', { name: /^账号菜单/ });
+	const anonymous = await trigger.getAttribute('aria-label');
+	await signIn(page, baseURL!);
 	await page.reload();
 	await expect(trigger).toHaveAccessibleName('账号菜单，linjiang');
 	await expect(trigger.locator('img')).toHaveAttribute('src', '/uploads/1.svg');
@@ -238,6 +242,59 @@ test('GitHub logout retries on failure and restores the anonymous session and li
 	await expect(page.getByRole('button', { name: '点赞', exact: true })).toBeVisible();
 	await trigger.click();
 	await expect(panel.getByRole('button', { name: 'GitHub 登录' })).toBeEnabled();
+});
+
+test('an expired session can post a comment as a new visitor without reloading', async ({
+	page,
+	baseURL
+}) => {
+	await signIn(page, baseURL!);
+	await page.request.post('/api/articles/empty/likes', { data: { like: true } });
+	await page.goto('/articles/empty');
+	await expect(page.getByRole('button', { name: '账号菜单，linjiang' })).toBeVisible();
+	await expect(page.getByRole('button', { name: '取消点赞' })).toBeVisible();
+	const editor = page.getByPlaceholder('写下你的评论');
+	await editor.fill('登录过期时的留言');
+	await page.context().clearCookies({ name: 'jwt' });
+	const statuses: number[] = [];
+	page.on('response', (response) => {
+		if (response.url().endsWith('/comments') && response.request().method() === 'POST')
+			statuses.push(response.status());
+	});
+	await page.getByRole('button', { name: '提交' }).click();
+	await expect(page.getByText('登录过期时的留言')).toHaveCount(1);
+	await expect(editor).toHaveValue('');
+	await expect(page.getByRole('button', { name: '删除' })).toBeVisible();
+	await expect(page.getByRole('button', { name: /^账号菜单，匿名用户-/ })).toBeVisible();
+	await expect(page.getByRole('button', { name: '点赞', exact: true })).toBeVisible();
+	expect(statuses).toEqual([401, 200]);
+});
+
+test('a like after session expiry belongs to the new visitor', async ({ page, baseURL }) => {
+	await signIn(page, baseURL!);
+	await page.goto('/articles/second');
+	await page.context().clearCookies({ name: 'jwt' });
+	await page.getByRole('button', { name: '点赞', exact: true }).click();
+	await expect(page.getByRole('button', { name: '取消点赞' })).toHaveText('1');
+	await expect(page.getByRole('button', { name: /^账号菜单，匿名用户-/ })).toBeVisible();
+	await page.reload();
+	await page.getByRole('button', { name: '取消点赞' }).click();
+	await expect(page.getByRole('button', { name: '点赞', exact: true })).toHaveText('0');
+});
+
+test('a second 401 stops the retry and keeps the comment draft', async ({ page }) => {
+	await page.goto('/articles/empty');
+	let attempts = 0;
+	await page.route('**/api/articles/empty/comments', (route) => {
+		attempts++;
+		return route.fulfill({ status: 401 });
+	});
+	const editor = page.getByPlaceholder('写下你的评论');
+	await editor.fill('未发送的草稿');
+	await page.getByRole('button', { name: '提交' }).click();
+	await expect(page.getByText(/评论提交失败/)).toBeVisible();
+	await expect(editor).toHaveValue('未发送的草稿');
+	expect(attempts).toBe(2);
 });
 
 test('list headings and actions align on phones and desktops', async ({ page }) => {
