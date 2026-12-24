@@ -503,6 +503,41 @@ test('preloading, anchors and zoom leave the view count alone, slug navigation r
 	expect(views).toEqual(['first', 'second', 'first'].map((slug) => `/api/articles/${slug}/views`));
 });
 
+test('comment drafts follow each article through back, forward and reload', async ({ page }) => {
+	await page.goto('/articles/first');
+	const editor = page.getByPlaceholder('写下你的评论');
+	await editor.fill('第一篇\n还没有写完');
+	await page.getByText('下一篇').click();
+	await expect(page.locator('article h1')).toHaveText('另一篇文章');
+	await expect(editor).toHaveValue('');
+	await editor.fill('第二篇的草稿');
+	await page.goBack();
+	await expect(editor).toHaveValue('第一篇\n还没有写完');
+	await page.goForward();
+	await expect(editor).toHaveValue('第二篇的草稿');
+	await editor.clear();
+	await page.reload();
+	await expect(editor).toHaveValue('');
+	await page.goto('/articles/first?from=home#comments');
+	await expect(editor).toHaveValue('第一篇\n还没有写完');
+});
+
+test('comment editing still works when session storage is unavailable', async ({ page }) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'sessionStorage', {
+			get() {
+				throw new DOMException('Storage disabled', 'SecurityError');
+			}
+		});
+	});
+	await page.goto('/articles/second');
+	const editor = page.getByPlaceholder('写下你的评论');
+	await editor.fill('无需存储权限');
+	await page.getByRole('button', { name: '提交' }).click();
+	await expect(page.getByText('无需存储权限')).toBeVisible();
+	await expect(editor).toHaveValue('');
+});
+
 test('a new visitor can publish, reply, reload and soft-delete both entries', async ({ page }) => {
 	await page.goto('/articles/first');
 	const editor = page.getByPlaceholder('写下你的评论');
@@ -510,15 +545,26 @@ test('a new visitor can publish, reply, reload and soft-delete both entries', as
 	await page.getByRole('button', { name: '提交' }).click();
 	await expect(page.getByText('我的留言')).toBeVisible();
 	await expect(page.getByText('删除')).toBeVisible();
+	await page.reload();
+	await expect(editor).toHaveValue('');
+	await editor.fill('另一条未提交的留言');
 	await page.getByRole('button', { name: '回复 0' }).click();
 	const reply = page.getByPlaceholder(/^回复 /);
 	await reply.fill('我的回复');
 	await page.getByText('取消', { exact: true }).click();
+	await page.reload();
+	await expect(reply).toHaveCount(0);
 	await page.getByRole('button', { name: '回复 0' }).click();
 	await expect(reply).toHaveValue('我的回复');
+	await page.reload();
+	await expect(reply).toHaveValue('我的回复');
+	await expect(editor).toHaveValue('另一条未提交的留言');
 	await page.getByRole('button', { name: '提交' }).last().click();
 	await expect(page.getByText('我的回复')).toBeVisible();
 	await page.reload();
+	await expect(editor).toHaveValue('另一条未提交的留言');
+	await page.getByRole('button', { name: '回复 1' }).click();
+	await expect(reply).toHaveValue('');
 	await expect(page.getByRole('button', { name: '删除' })).toHaveCount(2);
 	page.on('dialog', (dialog) => dialog.accept());
 	await page.getByRole('button', { name: '删除' }).last().click();
@@ -788,6 +834,8 @@ test('failed writes keep the draft and do not change the like count', async ({ p
 	await editor.fill('保留草稿');
 	await page.getByRole('button', { name: '提交' }).click();
 	await expect(page.getByText(/评论提交失败/)).toBeVisible();
+	await expect(editor).toHaveValue('保留草稿');
+	await page.reload();
 	await expect(editor).toHaveValue('保留草稿');
 });
 

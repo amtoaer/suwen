@@ -1,5 +1,5 @@
 import { revalidate } from '@solidjs/router';
-import { createSignal, For, Show, useContext } from 'solid-js';
+import { createSignal, For, onSettled, Show, useContext } from 'solid-js';
 import { request } from '../lib/api';
 import { articles } from '../lib/data';
 import { SiteContext } from '../lib/site';
@@ -21,6 +21,35 @@ export default function Comments(props: Props) {
 	const [failure, setFailure] = createSignal('');
 	const [stale, setStale] = createSignal(false);
 
+	// The article path stays the same across OAuth, query strings and anchors.
+	const prefix = `suwen:draft:${props.path}:`;
+	function readDraft(key: number | 'reply') {
+		try {
+			return sessionStorage.getItem(prefix + key);
+		} catch {
+			return null;
+		}
+	}
+
+	function storeDraft(key: number | 'reply', value: string) {
+		try {
+			if (value) sessionStorage.setItem(prefix + key, value);
+			else sessionStorage.removeItem(prefix + key);
+		} catch {
+			// Keep the in-memory draft when storage is blocked or full.
+		}
+	}
+
+	function selectReply(id: number | null) {
+		setReplyTo(id);
+		storeDraft('reply', id === null ? '' : String(id));
+	}
+
+	onSettled(() => {
+		const id = Number(readDraft('reply'));
+		if (id > 0 && readDraft(id)) setReplyTo(id);
+	});
+
 	async function refreshComments() {
 		try {
 			props.update(await request<Comment[]>(props.path));
@@ -32,14 +61,17 @@ export default function Comments(props: Props) {
 
 	async function submit(parentId?: number) {
 		const key = parentId ?? 0;
-		const content = drafts()[key]?.trim();
+		const draft = drafts()[key];
+		const content = draft?.trim();
 		if (!content || busy()) return;
 		setBusy(true);
 		setFailure('');
 		try {
 			await postInteraction(props.path, { content, parent_id: parentId });
 			setDrafts((prev) => ({ ...prev, [key]: '' }));
-			if (parentId) setReplyTo(null);
+			// A new draft may have been started after navigating away and back.
+			if (readDraft(key) === draft) storeDraft(key, '');
+			if (parentId && replyTo() === parentId) selectReply(null);
 			revalidate(articles.key);
 			await Promise.all([refreshComments(), refreshIdentity()]);
 		} catch {
@@ -66,6 +98,12 @@ export default function Comments(props: Props) {
 	function Editor(editor: { parent?: Comment }) {
 		const key = () => editor.parent?.id ?? 0;
 		const text = () => drafts()[key()] || '';
+		onSettled(() => {
+			const id = key();
+			if (drafts()[id] !== undefined) return;
+			const saved = readDraft(id);
+			if (saved) setDrafts((prev) => ({ ...prev, [id]: saved }));
+		});
 		const placeholder = () =>
 			editor.parent ? '回复 ' + editor.parent.commenter.displayName : '写下你的评论';
 		return (
@@ -87,6 +125,7 @@ export default function Comments(props: Props) {
 						onInput={(event) => {
 							const value = event.currentTarget.value;
 							const id = key();
+							storeDraft(id, value);
 							setDrafts((prev) => ({ ...prev, [id]: value }));
 						}}
 						placeholder={placeholder()}
@@ -103,7 +142,7 @@ export default function Comments(props: Props) {
 							<button
 								type="button"
 								class="rounded-full bg-gray-100 px-3 py-1 text-gray-600 hover:bg-gray-200"
-								onClick={() => setReplyTo(null)}
+								onClick={() => selectReply(null)}
 							>
 								取消
 							</button>
@@ -159,7 +198,7 @@ export default function Comments(props: Props) {
 								type="button"
 								class="flex items-center gap-1 hover:text-orange-400"
 								aria-expanded={replying() ? 'true' : 'false'}
-								onClick={() => setReplyTo(replying() ? null : item().id)}
+								onClick={() => selectReply(replying() ? null : item().id)}
 							>
 								<Icon name="messageCircle" />
 								回复 {item().replies.length}
