@@ -13,7 +13,6 @@ use suwen_markdown::{Markdown, MarkdownChange};
 use suwen_migration::Expr;
 
 use crate::db::schema::{Archive, ArticleByList, ArticleBySlug, Short, Site, SitemapUrl, TagWithCount};
-use crate::db::utils::sha256_hash;
 use crate::db::{ArticleForRSS, Comment, Lang, get_metadata_id_for_slug};
 use crate::routes::IdentityInfo;
 
@@ -22,11 +21,10 @@ pub async fn init(conn: &DatabaseConnection) -> Result<()> {
     let site = get_site(&txn).await?;
     if site.is_none() {
         let result = user::Entity::insert(user::ActiveModel {
-            email: Set("amtoaer@gmail.com".into()),
+            email: Set(Some("amtoaer@gmail.com".into())),
             username: Set("amtoaer".into()),
             display_name: Set("amtoaer".into()),
             avatar_url: Set("https://obj.amto.cc/avatar.webp".into()),
-            password_hash: Set(sha256_hash("password")),
             ..Default::default()
         })
         .exec(&txn)
@@ -538,7 +536,11 @@ async fn update_article_internal(
     Ok(())
 }
 
-pub async fn get_comments_by_slug(conn: &DatabaseConnection, slug: &str) -> Result<Vec<Comment>> {
+pub async fn get_comments_by_slug(
+    conn: &DatabaseConnection,
+    slug: &str,
+    admin_id: Option<i64>,
+) -> Result<Vec<Comment>> {
     let metadata_id = get_metadata_id_for_slug(slug, conn).await?;
     let parent_comments = comment::Entity::find()
         .filter(
@@ -568,8 +570,10 @@ pub async fn get_comments_by_slug(conn: &DatabaseConnection, slug: &str) -> Resu
         .find_also_related(suwen_entity::user::Entity)
         .all(conn)
         .await?;
-    let identity_map: HashMap<i32, IdentityInfo> =
-        identities.into_iter().map(|item| (item.0.id, item.into())).collect();
+    let identity_map: HashMap<i32, IdentityInfo> = identities
+        .into_iter()
+        .map(|(identity, user)| (identity.id, IdentityInfo::commenter(identity, user, admin_id)))
+        .collect();
     let comments: Result<Vec<Comment>> = parent_comments
         .into_iter()
         .map(|c| match identity_map.get(&c.identity_id) {

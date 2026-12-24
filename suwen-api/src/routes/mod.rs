@@ -1,21 +1,25 @@
+use std::sync::Arc;
+
 use anyhow::Context;
 use axum::Extension;
 use axum::extract::{Path, Query};
-use axum::http::HeaderValue;
+use axum::http::header;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
-use axum_extra::extract::cookie::{Cookie, SameSite};
+use axum_extra::extract::CookieJar;
+use axum_extra::extract::cookie::Cookie;
 pub(crate) use schema::IdentityInfo;
 use sea_orm::ActiveValue::Set as ActiveSet;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, Set, TransactionTrait};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use suwen_entity::content_metadata;
 use suwen_migration::Expr;
 
-use crate::auth::Identity;
+use crate::auth::{Auth, Identity};
 use crate::db::{self, Archive, Comment, get_metadata_id_for_slug};
 use crate::wrapper::{ApiError, ApiResponse};
 
+mod login;
 mod middleware;
 mod schema;
 
@@ -79,28 +83,44 @@ impl<'de> serde::Deserialize<'de> for UrlQuery {
     }
 }
 
-async fn me(Extension(identity): Extension<Identity>) -> impl IntoResponse {
-    if !matches!(identity, Identity::None) {
-        ApiResponse::ok(Into::<IdentityInfo>::into(identity)).into_response()
-    } else {
-        let uuid = uuid::Uuid::new_v4();
-        let mut resp =
-            ApiResponse::ok(Into::<IdentityInfo>::into(Identity::Anonymous { uuid, identity: None })).into_response();
-        let cookie = Cookie::build(("anonymous", uuid.simple().to_string()))
-            .path("/")
-            .http_only(true)
-            .same_site(SameSite::Lax)
-            .build();
-        resp.headers_mut().insert(
-            axum::http::header::SET_COOKIE,
-            HeaderValue::from_str(&cookie.to_string()).unwrap(),
-        );
-        resp
+async fn me(
+    Extension(auth): Extension<Arc<Auth>>,
+    Extension(identity): Extension<Identity>,
+    mut jar: CookieJar,
+) -> impl IntoResponse {
+    if matches!(identity, Identity::None | Identity::Anonymous { .. }) {
+        jar = jar.remove(Cookie::build("jwt").path("/"));
     }
+    let current = if matches!(identity, Identity::None) {
+        let uuid = uuid::Uuid::new_v4();
+        jar = jar.add(auth.cookie("anonymous", uuid.simple().to_string()));
+        Identity::Anonymous { uuid, identity: None }
+    } else {
+        identity
+    };
+    (
+        jar,
+        [(header::CACHE_CONTROL, "no-store")],
+        ApiResponse::ok(IdentityInfo::from(current)),
+    )
 }
 
-async fn get_site(Extension(conn): Extension<DatabaseConnection>) -> Result<ApiResponse<db::Site>, ApiError> {
-    Ok(ApiResponse::ok(db::get_site(&conn).await?.context("Site not found")?))
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SiteInfo {
+    #[serde(flatten)]
+    site: db::Site,
+    github_login_enabled: bool,
+}
+
+async fn get_site(
+    Extension(conn): Extension<DatabaseConnection>,
+    Extension(auth): Extension<Arc<Auth>>,
+) -> Result<ApiResponse<SiteInfo>, ApiError> {
+    Ok(ApiResponse::ok(SiteInfo {
+        site: db::get_site(&conn).await?.context("Site not found")?,
+        github_login_enabled: auth.github.is_some(),
+    }))
 }
 
 async fn get_articles(
@@ -315,14 +335,18 @@ async fn delete_comment(
 }
 
 async fn get_comments_by_slug(
+    Extension(auth): Extension<Arc<Auth>>,
     Extension(conn): Extension<DatabaseConnection>,
     Path((slug,)): Path<(String,)>,
 ) -> Result<ApiResponse<Vec<Comment>>, ApiError> {
-    Ok(ApiResponse::ok(db::get_comments_by_slug(&conn, &slug).await?))
+    Ok(ApiResponse::ok(
+        db::get_comments_by_slug(&conn, &slug, auth.admin_id).await?,
+    ))
 }
 
-pub fn router() -> axum::Router {
+pub fn router(auth: Auth) -> axum::Router {
     axum::Router::new()
+        .merge(login::router())
         .route("/me", get(me))
         .route("/site", get(get_site))
         .route("/articles", get(get_articles))
@@ -339,4 +363,5 @@ pub fn router() -> axum::Router {
         .route("/archives", get(get_archives_group_by_year))
         .route("/tags/{tag_name}/articles", get(get_articles_by_tag))
         .layer(axum::middleware::from_fn(middleware::auth))
+        .layer(Extension(Arc::new(auth)))
 }

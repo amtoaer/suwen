@@ -54,7 +54,7 @@ impl ColumnTrait for Column {
         match self {
             Self::Id => ColumnType::Integer.def(),
             Self::Uuid => ColumnType::Text.def().unique().null(),
-            Self::UserId => ColumnType::Integer.def().null(),
+            Self::UserId => ColumnType::Integer.def().null().unique(),
             Self::CreatedAt => ColumnType::DateTime.def(),
             Self::UpdatedAt => ColumnType::DateTime.def(),
         }

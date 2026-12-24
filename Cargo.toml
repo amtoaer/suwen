@@ -30,6 +30,7 @@ axum = { version = "0.8.4", features = ["macros"] }
 axum-extra = { version = "0.10.1", features = ["cookie"] }
 axum-reverse-proxy = { version = "1.0.3", default-features = false }
 anyhow = "1.0.98"
+base64 = "0.22.1"
 autocorrect = "2.14.2"
 chrono = { version = "0.4.41", features = ["serde"] }
 clap = { version = "4.5.43", features = ["derive"] }
@@ -78,6 +79,7 @@ serde = "1.0.219"
 serde_json = "1.0.142"
 serde_yaml = "0.9.34"
 sha2 = "0.10.9"
+time = "0.3"
 tokio = { version = "1.47.1", features = ["full"] }
 tokio-stream = "0.1.17"
 tokio-util = { version = "0.7.16", features = ["io", "rt"] }

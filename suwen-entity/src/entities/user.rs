@@ -14,9 +14,10 @@ impl EntityName for Entity {
 #[derive(Clone, Debug, PartialEq, DeriveModel, DeriveActiveModel, Eq)]
 pub struct Model {
     pub id: i32,
-    pub email: String,
+    pub github_id: Option<i64>,
+    pub email: Option<String>,
     pub username: String,
-    pub password_hash: String,
+    pub password_hash: Option<String>,
     pub display_name: String,
     pub avatar_url: String,
     pub created_at: DateTimeLocal,
@@ -26,6 +27,7 @@ pub struct Model {
 #[derive(Copy, Clone, Debug, EnumIter, DeriveColumn)]
 pub enum Column {
     Id,
+    GithubId,
     Email,
     Username,
     PasswordHash,
@@ -58,9 +60,10 @@ impl ColumnTrait for Column {
     fn def(&self) -> ColumnDef {
         match self {
             Self::Id => ColumnType::Integer.def(),
-            Self::Email => ColumnType::Text.def(),
+            Self::GithubId => ColumnType::BigInteger.def().null().unique(),
+            Self::Email => ColumnType::Text.def().null(),
             Self::Username => ColumnType::String(StringLen::N(10u32)).def().unique(),
-            Self::PasswordHash => ColumnType::String(StringLen::N(256u32)).def(),
+            Self::PasswordHash => ColumnType::String(StringLen::N(256u32)).def().null(),
             Self::DisplayName => ColumnType::String(StringLen::N(10u32)).def(),
             Self::AvatarUrl => ColumnType::Text.def(),
             Self::CreatedAt => ColumnType::DateTime.def(),

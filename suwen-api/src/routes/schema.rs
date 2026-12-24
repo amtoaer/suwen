@@ -43,31 +43,20 @@ impl From<Identity> for IdentityInfo {
     }
 }
 
-impl From<(identity::Model, Option<user::Model>)> for IdentityInfo {
-    fn from((identity, user): (identity::Model, Option<user::Model>)) -> Self {
+impl IdentityInfo {
+    pub(crate) fn commenter(identity: identity::Model, user: Option<user::Model>, admin_id: Option<i64>) -> Self {
         if let Some(user) = user {
-            Self {
-                id: identity.id,
-                avatar_url: Some(user.avatar_url),
-                display_name: user.display_name,
-                is_anonymous: false,
-                is_admin: user.id == 1,
-            }
+            Identity::for_user(user, Some(identity), admin_id).into()
         } else if let Some(uuid) = identity.uuid {
-            Self {
-                id: identity.id,
-                avatar_url: None,
-                display_name: format!("匿名用户-{}", &uuid.as_simple().to_string()[26..]),
-                is_anonymous: true,
-                is_admin: false,
+            Identity::Anonymous {
+                uuid,
+                identity: Some(identity),
             }
+            .into()
         } else {
             Self {
                 id: identity.id,
-                avatar_url: None,
-                display_name: "匿名用户".to_owned(),
-                is_anonymous: true,
-                is_admin: false,
+                ..Identity::None.into()
             }
         }
     }

@@ -54,7 +54,7 @@ async fn main() -> Result<()> {
 
 async fn serve() -> Result<()> {
     let sqlite_connection = init().await?;
-    let router = suwen_api::router().layer(Extension(sqlite_connection.clone()));
+    let router = suwen_api::router()?.layer(Extension(sqlite_connection.clone()));
     let bind_address = format!("0.0.0.0:{}", BACKEND_PORT.as_str());
     let listener = tokio::net::TcpListener::bind(&bind_address).await?.tap_io(|stream| {
         if let Err(e) = stream.set_nodelay(true) {

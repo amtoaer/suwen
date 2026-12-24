@@ -1,7 +1,6 @@
 mod kv;
 mod query;
 mod schema;
-mod utils;
 use std::time::Duration;
 
 use anyhow::{Context, Result};

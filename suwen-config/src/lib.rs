@@ -18,6 +18,7 @@ fn random_string(length: usize) -> String {
 #[derive(Serialize, Deserialize)]
 pub struct Config {
     pub jwt_secret: String,
+    pub github_oauth: Option<GitHubOAuth>,
     pub openai_base_url: Option<String>,
     pub openai_api_key: String,
     pub openai_model: String,
@@ -27,6 +28,13 @@ pub struct Config {
     pub markdown_path: Option<String>,
     #[serde(default)]
     pub source_lang: Lang,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct GitHubOAuth {
+    pub client_id: String,
+    pub client_secret: String,
+    pub admin_id: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -82,6 +90,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             jwt_secret: random_string(32),
+            github_oauth: None,
             openai_api_key: String::new(),
             openai_base_url: None,
             openai_model: String::new(),
