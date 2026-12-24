@@ -15,7 +15,7 @@ type Options = {
 };
 
 export async function request<T>(path: `/api/${string}`, options: Options = {}): Promise<T> {
-	// A cookie triggers an identity lookup in Axum even for public resources.
+	// Public reads never need the visitor's cookies, including during SSR.
 	const personalized = options.method !== undefined || options.personalized || path === '/api/me';
 	const event = import.meta.env.SSR && personalized ? getRequestEvent() : undefined;
 	const headers = new Headers();

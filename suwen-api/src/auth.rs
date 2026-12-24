@@ -1,10 +1,14 @@
-use anyhow::{Result, ensure};
+use std::sync::Arc;
+
+use anyhow::{Context, Result, ensure};
+use axum::extract::FromRequestParts;
+use axum::http::request::Parts;
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation};
 use reqwest::Url;
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, Set, TryInsertResult};
+use sea_orm::{ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, Set, TryInsertResult};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use suwen_config::Config;
@@ -70,7 +74,6 @@ pub(crate) struct Claims {
     pub exp: i64,
 }
 
-#[derive(Clone)]
 pub(super) enum Identity {
     Admin {
         me: user::Model,
@@ -85,6 +88,43 @@ pub(super) enum Identity {
         identity: Option<identity::Model>,
     },
     None,
+}
+
+// Only handlers that ask for an Identity resolve the visitor's cookies.
+impl FromRequestParts<()> for Identity {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &()) -> Result<Self, Self::Rejection> {
+        let auth = parts
+            .extensions
+            .get::<Arc<Auth>>()
+            .context("Missing auth configuration")?;
+        let conn = parts
+            .extensions
+            .get::<DatabaseConnection>()
+            .context("Missing database connection")?;
+        let jar = CookieJar::from_headers(&parts.headers);
+        if let Some(claims) = auth.verify::<Claims>(&jar, "jwt")
+            && let Some((user, identity)) = user::Entity::find_by_id(claims.id)
+                .find_also_related(identity::Entity)
+                .one(conn)
+                .await?
+        {
+            return Ok(Self::for_user(user, identity, auth.admin_id));
+        }
+        let Some(uuid) = jar
+            .get("anonymous")
+            .and_then(|cookie| Uuid::parse_str(cookie.value()).ok())
+        else {
+            return Ok(Self::None);
+        };
+        let identity = identity::Entity::find()
+            .filter(identity::Column::Uuid.eq(uuid))
+            .filter(identity::Column::UserId.is_null())
+            .one(conn)
+            .await?;
+        Ok(Self::Anonymous { uuid, identity })
+    }
 }
 
 impl Identity {

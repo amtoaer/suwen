@@ -68,7 +68,7 @@ fn check_origin(headers: &HeaderMap, auth: &Auth) -> Result<(), ApiError> {
 
 async fn start(
     Extension(auth): Extension<Arc<Auth>>,
-    Extension(identity): Extension<Identity>,
+    identity: Identity,
     jar: CookieJar,
     headers: HeaderMap,
     Query(query): Query<Start>,
@@ -144,7 +144,7 @@ async fn finish_login(
 async fn callback(
     Extension(auth): Extension<Arc<Auth>>,
     Extension(conn): Extension<DatabaseConnection>,
-    Extension(identity): Extension<Identity>,
+    identity: Identity,
     jar: CookieJar,
     query: Result<Query<Callback>, QueryRejection>,
 ) -> Result<(CookieJar, Redirect), ApiError> {

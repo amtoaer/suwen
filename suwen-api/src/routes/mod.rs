@@ -21,7 +21,6 @@ use crate::db::{self, Archive, Comment, get_metadata_id_for_slug};
 use crate::wrapper::{ApiError, ApiResponse};
 
 mod login;
-mod middleware;
 mod schema;
 
 #[derive(Deserialize)]
@@ -84,11 +83,7 @@ impl<'de> serde::Deserialize<'de> for UrlQuery {
     }
 }
 
-async fn me(
-    Extension(auth): Extension<Arc<Auth>>,
-    Extension(identity): Extension<Identity>,
-    mut jar: CookieJar,
-) -> impl IntoResponse {
+async fn me(Extension(auth): Extension<Arc<Auth>>, identity: Identity, mut jar: CookieJar) -> impl IntoResponse {
     if matches!(identity, Identity::None | Identity::Anonymous { .. }) {
         jar = jar.remove(Cookie::build("jwt").path("/"));
     }
@@ -187,7 +182,7 @@ async fn increase_view_count(
 }
 
 async fn get_likes(
-    Extension(identity): Extension<Identity>,
+    identity: Identity,
     Extension(conn): Extension<DatabaseConnection>,
     Path((slug,)): Path<(String,)>,
 ) -> Result<ApiResponse<bool>, ApiError> {
@@ -238,7 +233,7 @@ async fn get_articles_by_tag(
 
 async fn like_content(
     Extension(conn): Extension<DatabaseConnection>,
-    Extension(identity): Extension<Identity>,
+    identity: Identity,
     Path((slug,)): Path<(String,)>,
     axum::Json(request): axum::Json<LikeRequest>,
 ) -> Result<ApiResponse<u64>, ApiError> {
@@ -280,7 +275,7 @@ async fn like_content(
 
 async fn add_comment(
     Extension(conn): Extension<DatabaseConnection>,
-    Extension(identity): Extension<Identity>,
+    identity: Identity,
     Path((slug,)): Path<(String,)>,
     axum::Json(request): axum::Json<CommentRequest>,
 ) -> Result<ApiResponse<u64>, ApiError> {
@@ -314,7 +309,7 @@ async fn add_comment(
 
 async fn delete_comment(
     Extension(conn): Extension<DatabaseConnection>,
-    Extension(identity): Extension<Identity>,
+    identity: Identity,
     Path((slug,)): Path<(String,)>,
     axum::Json(request): axum::Json<DeleteCommentRequest>,
 ) -> Result<ApiResponse<()>, ApiError> {
@@ -367,6 +362,5 @@ pub fn router(auth: Auth) -> axum::Router {
         .route("/tags", get(get_tags_with_count))
         .route("/archives", get(get_archives_group_by_year))
         .route("/tags/{tag_name}/articles", get(get_articles_by_tag))
-        .layer(axum::middleware::from_fn(middleware::auth))
         .layer(Extension(Arc::new(auth)))
 }

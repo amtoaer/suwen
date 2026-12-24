@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::http::StatusCode;
 use axum::{Form, Json};
@@ -20,6 +21,7 @@ struct Site {
     db: DatabaseConnection,
     cookies: Arc<reqwest::cookie::Jar>,
     expired: String,
+    queries: Arc<AtomicUsize>,
 }
 
 async fn token(Form(form): Form<HashMap<String, String>>) -> Json<Value> {
@@ -62,7 +64,7 @@ impl Site {
         let github = auth.github.as_mut().unwrap();
         github.token_url = format!("{base}/token");
         github.user_url = format!("{base}/user");
-        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let mut db = Database::connect("sqlite::memory:").await.unwrap();
         Migrator::up(&db, None).await.unwrap();
         db::init(&db).await.unwrap();
         db.execute_unprepared(
@@ -71,6 +73,11 @@ impl Site {
         )
         .await
         .unwrap();
+        let queries = Arc::new(AtomicUsize::new(0));
+        let counter = queries.clone();
+        db.set_metric_callback(move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
         let app = Router::new()
             .nest("/api", routes::router(auth))
             .layer(Extension(db.clone()))
@@ -89,6 +96,7 @@ impl Site {
             db,
             cookies,
             expired,
+            queries,
         }
     }
 
@@ -164,6 +172,52 @@ async fn expect_redirect(request: RequestBuilder, location: &str) {
 
 const COMMENTS: &str = "/articles/oauth-test/comments";
 const LIKES: &str = "/articles/oauth-test/likes";
+
+#[tokio::test]
+async fn public_routes_do_not_query_the_current_visitor() {
+    let site = Site::new(None).await;
+    site.db
+        .execute_unprepared(
+            "INSERT INTO content_metadata (slug, content_hash, cover_images, tags, content_type)
+             VALUES ('photo', 'photo', '[]', '[]', 'gallery');
+             UPDATE content_metadata SET published_at = CURRENT_TIMESTAMP;
+             INSERT INTO content (content_metadata_id, title, original_text, rendered_html, toc)
+             SELECT id, slug, 'text', '<p>text</p>', '[]' FROM content_metadata;",
+        )
+        .await
+        .unwrap();
+    site.login().await;
+    data(site.post(COMMENTS).json(&json!({"content": "visible to everyone"}))).await;
+    let guest = Client::new();
+    let anonymous = Client::builder().cookie_store(true).build().unwrap();
+    data(anonymous.get(format!("{}/api/me", site.base))).await;
+    let count = async |request: RequestBuilder| {
+        site.queries.store(0, Ordering::Relaxed);
+        data(request).await;
+        site.queries.load(Ordering::Relaxed)
+    };
+    // Public routes may still query the site owner or comment authors.
+    for path in [
+        "/site",
+        "/articles",
+        "/articles/oauth-test",
+        "/shorts",
+        "/shorts/photo",
+        "/tags",
+        "/tags/blog/articles",
+        "/archives",
+        COMMENTS,
+    ] {
+        let url = format!("{}/api{path}", site.base);
+        let public = count(guest.get(&url)).await;
+        assert_eq!(count(anonymous.get(&url)).await, public, "{path}");
+        assert_eq!(count(site.get(path)).await, public, "{path}");
+    }
+    let views = "/articles/oauth-test/views";
+    assert_eq!(count(site.post(views)).await, 1);
+    assert_eq!(count(site.get("/me")).await, 1);
+    assert_eq!(count(site.post("/auth/logout")).await, 0);
+}
 
 #[tokio::test]
 async fn expired_session_without_a_visitor_cookie_rejects_writes_until_me_renews_it() {
