@@ -1,4 +1,4 @@
-/* Bundle each Lucide glyph once, including for pages with hundreds of cards. */
+/* Bundle each glyph once, including for pages with hundreds of cards. */
 [data-icon='archive'] {
 	mask-image: url('lucide-static/icons/archive.svg');
 }
@@ -7,6 +7,9 @@
 }
 [data-icon='arrowRight'] {
 	mask-image: url('lucide-static/icons/arrow-right.svg');
+}
+[data-icon='arrowUpRight'] {
+	mask-image: url('lucide-static/icons/arrow-up-right.svg');
 }
 [data-icon='arrowUpToLine'] {
 	mask-image: url('lucide-static/icons/arrow-up-to-line.svg');
@@ -28,6 +31,12 @@
 }
 [data-icon='eye'] {
 	mask-image: url('lucide-static/icons/eye.svg');
+}
+[data-icon='github'] {
+	mask-image: url('./github.svg');
+}
+[data-icon='logOut'] {
+	mask-image: url('lucide-static/icons/log-out.svg');
 }
 [data-icon='messageCircle'] {
 	mask-image: url('lucide-static/icons/message-circle.svg');

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { createHmac } from 'node:crypto';
 
 test.beforeEach(async ({ page }) => {
 	// Rendering and interactions must work independently of external fonts.
@@ -153,6 +154,90 @@ test('the header keeps compact tabs at both avatar sizes', async ({ page }) => {
 			width === 390 ? 'absolute' : 'static'
 		);
 	}
+});
+
+test('the account menu explains registration and returns to the current page on cancel', async ({
+	page
+}) => {
+	const path = '/articles/first?from=a%26b#comments';
+	await page.goto(path);
+	const trigger = page.getByRole('button', { name: /^账号菜单，匿名用户-/ });
+	const name = await trigger.getAttribute('aria-label');
+	const login = page.getByRole('button', { name: 'GitHub 登录' });
+	await expect(login).toBeHidden();
+	await trigger.press('Enter');
+	await page.keyboard.press('Tab');
+	await expect(login).toBeFocused();
+	await expect(login).toHaveAccessibleDescription(
+		/首次注册.*匿名点赞和评论.*旧评论.*GitHub 用户名和头像/
+	);
+	await page.keyboard.press('Escape');
+	await expect(trigger).toBeFocused();
+	await expect(login).toBeHidden();
+
+	await page.setViewportSize({ width: 320, height: 640 });
+	await trigger.click();
+	await expect(page.getByRole('group', { name: '账号操作' })).toBeInViewport({ ratio: 1 });
+	await page.locator('header').click();
+	await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+	// Keep the real start and callback endpoints. Replace only the trip to GitHub.
+	await page.route('**/api/auth/github?*', async (route) => {
+		expect(new URL(route.request().url()).searchParams.get('return_to')).toBe(path);
+		const start = await route.fetch({ maxRedirects: 0 });
+		const authorize = new URL(start.headers().location);
+		expect(authorize.origin).toBe('https://github.com');
+		const callback = new URL(authorize.searchParams.get('redirect_uri')!);
+		callback.searchParams.set('state', authorize.searchParams.get('state')!);
+		callback.searchParams.set('error', 'access_denied');
+		await route.fulfill({
+			response: start,
+			headers: { ...start.headers(), location: callback.href }
+		});
+	});
+	await trigger.click();
+	const callback = page.waitForResponse('**/api/auth/github/callback?*');
+	await login.click();
+	expect((await callback).status()).toBe(303);
+	await expect(page).toHaveURL(path);
+	await expect(trigger).toHaveAccessibleName(name!);
+	await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('GitHub logout retries on failure and restores the anonymous session and likes', async ({
+	page,
+	baseURL
+}) => {
+	await page.goto('/articles/empty');
+	const trigger = page.getByRole('button', { name: /^账号菜单/ });
+	const anonymous = await trigger.getAttribute('aria-label');
+	// Create a session for the GitHub fixture in the isolated test server.
+	const encode = (data: object) => Buffer.from(JSON.stringify(data)).toString('base64url');
+	const payload = encode({ id: 2, exp: Math.floor(Date.now() / 1000) + 300 });
+	const token = encode({ alg: 'HS256', typ: 'JWT' }) + '.' + payload;
+	const signature = createHmac('sha256', 'suwen-e2e-only').update(token).digest('base64url');
+	await page
+		.context()
+		.addCookies([{ name: 'jwt', value: token + '.' + signature, url: baseURL!, httpOnly: true }]);
+	await page.reload();
+	await expect(trigger).toHaveAccessibleName('账号菜单，linjiang');
+	await expect(trigger.locator('img')).toHaveAttribute('src', '/uploads/1.svg');
+	await page.getByRole('button', { name: '点赞', exact: true }).click();
+	await expect(page.getByRole('button', { name: '取消点赞' })).toBeVisible();
+	await trigger.click();
+	const panel = page.getByRole('group', { name: '账号操作' });
+	await expect(panel.getByText('linjiang')).toBeHidden();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(panel.getByText('linjiang')).toBeVisible();
+	const logout = panel.getByRole('button', { name: '登出' });
+	await page.route('**/api/auth/logout', (route) => route.fulfill({ status: 503 }), { times: 1 });
+	await logout.click();
+	await expect(panel.getByRole('alert')).toHaveText('登出失败，请重试。');
+	await logout.click();
+	await expect(trigger).toHaveAccessibleName(anonymous!);
+	await expect(page.getByRole('button', { name: '点赞', exact: true })).toBeVisible();
+	await trigger.click();
+	await expect(panel.getByRole('button', { name: 'GitHub 登录' })).toBeEnabled();
 });
 
 test('list headings and actions align on phones and desktops', async ({ page }) => {
@@ -664,8 +749,7 @@ test('the Rust gateway serves the feed, sitemap and hashed frontend styles', asy
 	expect(style.headers()['content-type']).toContain('text/css');
 	expect(style.headers()['cache-control']).toContain('immutable');
 	await expect(page.locator('[data-icon="rss"]')).toHaveCSS('mask-image', /url\(/);
-	await expect(
-		page.locator('[data-icon="circlePlus"], [data-icon="bell"], [data-icon="languages"]')
-	).toHaveCount(0);
+	await expect(page.getByRole('button', { name: '通知' })).toBeDisabled();
+	await expect(page.locator('[data-icon="circlePlus"], [data-icon="languages"]')).toHaveCount(0);
 	await expect(page.getByRole('link', { name: '示例站点' })).toHaveCount(2);
 });

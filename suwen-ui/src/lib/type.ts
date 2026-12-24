@@ -1,5 +1,6 @@
 export interface Site {
 	siteName: string;
+	githubLoginEnabled: boolean;
 	intro: string;
 	displayName: string;
 	avatarUrl: string;

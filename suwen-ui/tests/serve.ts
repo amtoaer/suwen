@@ -1,10 +1,23 @@
 import { Database } from 'bun:sqlite';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const home = mkdtempSync(join(tmpdir(), 'suwen-e2e-'));
 const origin = 'http://127.0.0.1:14545';
+const config = process.platform === 'darwin' ? join(home, 'Library/Application Support') : home;
+mkdirSync(join(config, 'suwen'), { recursive: true });
+writeFileSync(
+	join(config, 'suwen/suwen.json'),
+	JSON.stringify({
+		host_url: origin,
+		github_oauth: { client_id: 'e2e', client_secret: 'e2e' },
+		jwt_secret: 'suwen-e2e-only',
+		openai_api_key: '',
+		openai_model: '',
+		r2: { bucket_name: '', account_id: '', access_key_id: '', access_key_secret: '', prefix: '' }
+	})
+);
 const backend = Bun.spawn([process.env.SUWEN_BIN || '../target/debug/suwen'], {
 	env: {
 		...process.env,
@@ -20,7 +33,6 @@ const backend = Bun.spawn([process.env.SUWEN_BIN || '../target/debug/suwen'], {
 let frontend: Bun.Subprocess | undefined;
 
 function seed() {
-	const config = process.platform === 'darwin' ? join(home, 'Library/Application Support') : home;
 	const db = new Database(join(config, 'suwen/suwen.db'), { readwrite: true });
 	const images = ['#2f647d', '#de9352', '#8ab485'].map((color, i) => {
 		writeFileSync(
@@ -30,6 +42,9 @@ function seed() {
 		return `/uploads/${i}.svg`;
 	});
 	db.run("UPDATE user SET avatar_url='/uploads/0.svg'");
+	db.run(
+		"INSERT INTO user (id, github_id, username, display_name, avatar_url) VALUES (2, 42, 'github:42', 'linjiang', '/uploads/1.svg')"
+	);
 	db.run('UPDATE site SET related_links=?', [
 		JSON.stringify([{ name: '示例站点', icon: images[2], url: 'https://example.org' }])
 	]);

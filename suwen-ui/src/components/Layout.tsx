@@ -13,6 +13,7 @@ import {
 import { load, request } from '../lib/api';
 import { SiteContext, createSession } from '../lib/site';
 import type { Site } from '../lib/type';
+import AccountMenu from './AccountMenu';
 import { Avatar, ResultView } from './Common';
 import Icon from './Icon';
 
@@ -41,8 +42,7 @@ function SocialLinks() {
 }
 
 function Header() {
-	const { site, me } = useContext(SiteContext);
-	const viewerName = () => me()?.displayName || '访客';
+	const { site } = useContext(SiteContext);
 	const location = useLocation();
 	const home = () => location.pathname === '/';
 	function currentTab(url: string) {
@@ -102,15 +102,7 @@ function Header() {
 						<Icon name="bell" class="size-5" />
 					</button>
 					<span class="ml-1 h-6 w-0.5 rounded-full bg-gray-200" />
-					<span class="flex items-center px-2 py-1 text-gray-600">
-						<span aria-hidden="true">
-							<Avatar name={viewerName()} src={me()?.avatarUrl} class="size-7" />
-						</span>
-						<span class="ml-2 max-w-48 truncate text-sm font-medium max-sm:sr-only">
-							{viewerName()}
-						</span>
-						<Icon name="chevronDown" class="ml-1 size-4" />
-					</span>
+					<AccountMenu />
 				</div>
 			</nav>
 		</>
