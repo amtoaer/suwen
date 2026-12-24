@@ -237,16 +237,16 @@ async fn get_articles_by_tag(
 
 async fn like_content(
     Extension(conn): Extension<DatabaseConnection>,
-    Extension(mut identity): Extension<Identity>,
+    Extension(identity): Extension<Identity>,
     Path((slug,)): Path<(String,)>,
     axum::Json(request): axum::Json<LikeRequest>,
 ) -> Result<ApiResponse<u64>, ApiError> {
-    let identity_model = identity.ensure_identity(&conn).await?;
     let metadata_id = get_metadata_id_for_slug(&slug, &conn).await?;
     let txn = conn.begin().await?;
+    let identity_id = identity.ensure_identity_id(&txn).await?;
     if request.like {
         suwen_entity::like::Entity::insert(suwen_entity::like::ActiveModel {
-            identity_id: Set(identity_model.id),
+            identity_id: Set(identity_id),
             content_metadata_id: Set(metadata_id),
             ..Default::default()
         })
@@ -255,7 +255,7 @@ async fn like_content(
         .await?;
     } else {
         suwen_entity::like::Entity::delete_many()
-            .filter(suwen_entity::like::Column::IdentityId.eq(identity_model.id))
+            .filter(suwen_entity::like::Column::IdentityId.eq(identity_id))
             .filter(suwen_entity::like::Column::ContentMetadataId.eq(metadata_id))
             .exec(&txn)
             .await?;
@@ -275,20 +275,20 @@ async fn like_content(
 
 async fn add_comment(
     Extension(conn): Extension<DatabaseConnection>,
-    Extension(mut identity): Extension<Identity>,
+    Extension(identity): Extension<Identity>,
     Path((slug,)): Path<(String,)>,
     axum::Json(request): axum::Json<CommentRequest>,
 ) -> Result<ApiResponse<u64>, ApiError> {
-    let identity_model = identity.ensure_identity(&conn).await?;
     let metadata_id = get_metadata_id_for_slug(&slug, &conn).await?;
+    let txn = conn.begin().await?;
+    let identity_id = identity.ensure_identity_id(&txn).await?;
     let comment_model = suwen_entity::comment::ActiveModel {
-        identity_id: ActiveSet(identity_model.id),
+        identity_id: ActiveSet(identity_id),
         content_metadata_id: ActiveSet(metadata_id),
         parent_id: ActiveSet(request.parent_id),
         content: ActiveSet(request.content),
         ..Default::default()
     };
-    let txn = conn.begin().await?;
     suwen_entity::comment::Entity::insert(comment_model).exec(&txn).await?;
     let comment_count = suwen_entity::comment::Entity::find()
         .filter(

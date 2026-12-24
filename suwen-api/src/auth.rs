@@ -3,12 +3,15 @@ use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation};
 use reqwest::Url;
-use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
+use sea_orm::sea_query::OnConflict;
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, Set, TryInsertResult};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use suwen_config::Config;
 use suwen_entity::{identity, user};
 use uuid::Uuid;
+
+use crate::wrapper::ApiError;
 
 pub(crate) mod github;
 
@@ -102,22 +105,41 @@ impl Identity {
         }
     }
 
-    pub async fn ensure_identity(&mut self, db: &DatabaseConnection) -> Result<&identity::Model> {
-        let (identity, uuid, user_id) = match self {
-            Self::None => anyhow::bail!("No identity available"),
-            Self::Anonymous { uuid, identity } => (identity, Some(*uuid), None),
-            Self::Authenticated { me, identity } | Self::Admin { me, identity } => (identity, None, Some(me.id)),
-        };
-        if let Some(existing) = identity {
-            return Ok(existing);
+    pub async fn ensure_identity_id(&self, txn: &DatabaseTransaction) -> Result<i32, ApiError> {
+        if let Some(existing) = self.identity() {
+            return Ok(existing.id);
         }
-        let new = identity::ActiveModel {
+        let (key, uuid, user_id) = match self {
+            Self::None => return Err(ApiError::unauthorized("No identity available")),
+            Self::Anonymous { uuid, .. } => (identity::Column::Uuid, Some(*uuid), None),
+            Self::Authenticated { me, .. } | Self::Admin { me, .. } => (identity::Column::UserId, None, Some(me.id)),
+        };
+        let result = identity::Entity::insert(identity::ActiveModel {
             uuid: Set(uuid),
             user_id: Set(user_id),
             ..Default::default()
-        }
-        .insert(db)
+        })
+        .on_conflict(OnConflict::column(key).do_nothing().to_owned())
+        .do_nothing()
+        .exec(txn)
         .await?;
-        Ok(identity.insert(new))
+        if let TryInsertResult::Inserted(insert) = result {
+            return Ok(insert.last_insert_id);
+        }
+
+        // A concurrent first interaction created this identity after middleware ran.
+        let query = identity::Entity::find();
+        let existing = if let Some(uuid) = uuid {
+            query
+                .filter(identity::Column::Uuid.eq(uuid))
+                .filter(identity::Column::UserId.is_null())
+        } else {
+            query.filter(identity::Column::UserId.eq(user_id))
+        };
+        existing
+            .one(txn)
+            .await?
+            .map(|row| row.id)
+            .ok_or_else(|| ApiError::unauthorized("No identity available"))
     }
 }

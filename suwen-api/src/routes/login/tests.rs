@@ -158,6 +158,40 @@ const COMMENTS: &str = "/articles/oauth-test/comments";
 const LIKES: &str = "/articles/oauth-test/likes";
 
 #[tokio::test]
+async fn expired_session_without_a_visitor_cookie_rejects_writes_until_me_renews_it() {
+    let site = Site::new(None).await;
+    site.cookies.add_cookie_str(
+        &format!("jwt={}; Path=/", site.expired),
+        &Url::parse(&site.base).unwrap(),
+    );
+    let comment = || site.post(COMMENTS).json(&json!({"content": "after expiry"}));
+    let like = || site.post(LIKES).json(&json!({"like": true}));
+    for request in [comment(), like()] {
+        assert_eq!(request.send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(identity::Entity::find().count(&site.db).await.unwrap(), 0);
+    assert_eq!(data(site.get("/me")).await["isAnonymous"], true);
+    assert_eq!(data(comment()).await, 1);
+    assert_eq!(data(like()).await, 1);
+}
+
+#[tokio::test]
+async fn simultaneous_first_like_and_comment_share_one_identity() {
+    let site = Site::new(None).await;
+    let visitor = data(site.get("/me")).await;
+    let (likes, comments) = tokio::join!(
+        data(site.post(LIKES).json(&json!({"like": true}))),
+        data(site.post(COMMENTS).json(&json!({"content": "first"})))
+    );
+    assert_eq!((likes, comments), (json!(1), json!(1)));
+    let me = data(site.get("/me")).await;
+    assert_eq!(me["displayName"], visitor["displayName"]);
+    assert_eq!(data(site.get(COMMENTS)).await[0]["commenter"], me);
+    assert_eq!(data(site.get(LIKES)).await, true);
+    assert_eq!(identity::Entity::find().count(&site.db).await.unwrap(), 1);
+}
+
+#[tokio::test]
 async fn registration_upgrades_comments_and_likes_in_place() {
     let site = Site::new(Some(123456789)).await;
     assert_eq!(data(site.get("/me")).await["isAnonymous"], true);
