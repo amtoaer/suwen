@@ -154,6 +154,14 @@ async fn data(request: RequestBuilder) -> Value {
     result["data"].clone()
 }
 
+async fn expect_redirect(request: RequestBuilder, location: &str) {
+    let response = request.send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], location);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+}
+
 const COMMENTS: &str = "/articles/oauth-test/comments";
 const LIKES: &str = "/articles/oauth-test/likes";
 
@@ -280,10 +288,50 @@ async fn cancelling_authorization_returns_to_the_page_as_the_same_visitor() {
         format!("{}/articles/oauth-test#comments", site.base)
     );
     assert_eq!(data(site.get("/me")).await, anon);
-    assert_eq!(
-        site.get(&callback).send().await.unwrap().status(),
-        StatusCode::BAD_REQUEST
-    );
+    expect_redirect(site.get(&callback), "/?login_error=expired").await;
+}
+
+#[tokio::test]
+async fn an_old_callback_does_not_consume_a_newer_login_or_replace_a_signed_in_session() {
+    let site = Site::new(None).await;
+    let first = site.start().await;
+    let second = site.start().await;
+    expect_redirect(site.get(&first), "/?login_error=expired").await;
+    expect_redirect(
+        site.get(&second),
+        &format!("{}/articles/oauth-test#comments", site.base),
+    )
+    .await;
+    let account = data(site.get("/me")).await;
+    assert_eq!(account["isAnonymous"], false);
+    expect_redirect(site.get(&first), "/").await;
+    expect_redirect(
+        site.get("/auth/github?return_to=/archives"),
+        &format!("{}/archives", site.base),
+    )
+    .await;
+    assert_eq!(data(site.get("/me")).await, account);
+}
+
+#[tokio::test]
+async fn a_failed_registration_returns_to_the_page_and_keeps_the_visitor() {
+    let site = Site::new(None).await;
+    let visitor = data(site.get("/me")).await;
+    site.db
+        .execute_unprepared(
+            "CREATE TRIGGER reject_registration BEFORE INSERT ON user
+             BEGIN SELECT RAISE(ABORT, 'registration failed'); END;",
+        )
+        .await
+        .unwrap();
+    let callback = site.start().await;
+    expect_redirect(
+        site.get(&callback),
+        &format!("{}/articles/oauth-test?login_error=failed#comments", site.base),
+    )
+    .await;
+    assert_eq!(data(site.get("/me")).await, visitor);
+    expect_redirect(site.get(&callback), "/?login_error=expired").await;
 }
 
 #[tokio::test]
@@ -307,25 +355,26 @@ async fn rejects_invalid_redirect_state_cookie_change_and_failed_authorization()
     assert_eq!(cross_site.status(), StatusCode::FORBIDDEN);
     let callback = site.start().await;
     let bad_state = callback.replace("state=", "state=bad");
-    assert_eq!(
-        site.get(&bad_state).send().await.unwrap().status(),
-        StatusCode::BAD_REQUEST
-    );
+    expect_redirect(site.get(&bad_state), "/?login_error=expired").await;
+    expect_redirect(
+        site.get("/auth/github/callback?error=access_denied"),
+        "/?login_error=expired",
+    )
+    .await;
     let anon = data(site.get("/me")).await;
-    assert_eq!(
-        site.get(&callback).send().await.unwrap().status(),
-        StatusCode::BAD_REQUEST
-    );
+    expect_redirect(
+        site.get(&callback),
+        &format!("{}/articles/oauth-test?login_error=expired#comments", site.base),
+    )
+    .await;
     let callback = site.start().await;
     let bad_code = callback.replace("code=", "code=bad");
-    assert_eq!(
-        site.get(&bad_code).send().await.unwrap().status(),
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        site.get(&callback).send().await.unwrap().status(),
-        StatusCode::BAD_REQUEST
-    );
+    expect_redirect(
+        site.get(&bad_code),
+        &format!("{}/articles/oauth-test?login_error=failed#comments", site.base),
+    )
+    .await;
+    expect_redirect(site.get(&callback), "/?login_error=expired").await;
     assert_eq!(data(site.get("/me")).await, anon);
     assert_eq!(user::Entity::find().count(&site.db).await.unwrap(), 1);
 }

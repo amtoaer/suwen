@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use axum::extract::Query;
+use axum::extract::rejection::QueryRejection;
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -17,6 +18,7 @@ use sha2::{Digest, Sha256};
 use time::Duration;
 use uuid::Uuid;
 
+use crate::auth::github::GitHub;
 use crate::auth::{Auth, Claims, Identity};
 use crate::wrapper::{ApiError, ApiResponse};
 
@@ -46,12 +48,9 @@ struct Callback {
     error: Option<String>,
 }
 
-fn anonymous_id(identity: Identity) -> Result<Option<Uuid>, ApiError> {
-    match identity {
-        Identity::Anonymous { uuid, .. } => Ok(Some(uuid)),
-        Identity::None => Ok(None),
-        _ => Err(ApiError::bad_request("Already signed in")),
-    }
+fn login_error(mut target: Url, reason: &str) -> Redirect {
+    target.query_pairs_mut().append_pair("login_error", reason);
+    Redirect::to(target.as_str())
 }
 
 fn check_origin(headers: &HeaderMap, auth: &Auth) -> Result<(), ApiError> {
@@ -75,10 +74,9 @@ async fn start(
     Query(query): Query<Start>,
 ) -> Result<impl IntoResponse, ApiError> {
     check_origin(&headers, &auth)?;
-    let github = auth
-        .github
-        .as_ref()
-        .ok_or_else(|| ApiError::not_found("GitHub login disabled"))?;
+    let Some(github) = &auth.github else {
+        return Ok((jar, Redirect::to("/?login_error=failed")));
+    };
     let path = query.return_to.as_deref().unwrap_or("/");
     let target = github
         .callback
@@ -93,10 +91,15 @@ async fn start(
         })
         .ok_or_else(|| ApiError::bad_request("Invalid return_to"))?;
 
+    let anonymous = match identity {
+        Identity::Anonymous { uuid, .. } => Some(uuid),
+        Identity::None => None,
+        _ => return Ok((jar, Redirect::to(target.as_str()))),
+    };
     let pending = PendingLogin {
         state: URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>()),
         verifier: URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>()),
-        anonymous: anonymous_id(identity)?,
+        anonymous,
         return_to: target.into(),
         exp: Utc::now().timestamp() + LOGIN_TTL.whole_seconds(),
     };
@@ -115,50 +118,68 @@ async fn start(
     Ok((jar.add(cookie), Redirect::to(url.as_str())))
 }
 
-async fn callback(
-    Extension(auth): Extension<Arc<Auth>>,
-    Extension(conn): Extension<DatabaseConnection>,
-    Extension(identity): Extension<Identity>,
-    jar: CookieJar,
-    Query(query): Query<Callback>,
-) -> Result<Response, ApiError> {
-    let github = auth
-        .github
-        .as_ref()
-        .ok_or_else(|| ApiError::not_found("GitHub login disabled"))?;
-    let pending = auth
-        .verify::<PendingLogin>(&jar, PENDING)
-        .filter(|login| login.state == query.state)
-        .ok_or_else(|| ApiError::bad_request("Invalid or expired OAuth state"))?;
-    let jar = jar.remove(Cookie::build(PENDING).path(PENDING_PATH));
-    let anonymous = anonymous_id(identity)?;
-    if pending.anonymous != anonymous {
-        return Ok((jar, ApiError::bad_request("Anonymous session changed")).into_response());
-    }
-    if query.error.as_deref() == Some("access_denied") {
-        return Ok((jar, Redirect::to(&pending.return_to)).into_response());
-    }
-    let Some(code) = query.code.filter(|code| !code.is_empty() && query.error.is_none()) else {
-        return Ok((jar, ApiError::bad_request("GitHub authorization cancelled")).into_response());
-    };
-    let Ok(profile) = github.profile(&code, &pending.verifier).await else {
-        return Ok((jar, ApiError::unauthorized("GitHub authorization failed")).into_response());
-    };
-    let login = profile.login(&conn, anonymous).await.map_err(|err| {
-        error!("Failed to persist GitHub login: {err}");
-        ApiError::internal_server_error("Failed to save GitHub login")
-    })?;
+async fn finish_login(
+    auth: &Auth,
+    github: &GitHub,
+    conn: &DatabaseConnection,
+    pending: &PendingLogin,
+    code: &str,
+    mut jar: CookieJar,
+) -> anyhow::Result<CookieJar> {
+    let profile = github.profile(code, &pending.verifier).await?;
+    let login = profile.login(conn, pending.anonymous).await?;
     let token = auth.sign(&Claims {
         id: login.user_id,
         exp: Utc::now().timestamp() + SESSION_TTL.whole_seconds(),
     })?;
     let mut cookie = auth.cookie("jwt", token);
     cookie.set_max_age(SESSION_TTL);
-    let mut jar = jar.add(cookie);
+    jar = jar.add(cookie);
     if login.registered {
         jar = jar.remove(Cookie::build("anonymous").path("/"));
     }
-    Ok((jar, Redirect::to(&pending.return_to)).into_response())
+    Ok(jar)
+}
+
+async fn callback(
+    Extension(auth): Extension<Arc<Auth>>,
+    Extension(conn): Extension<DatabaseConnection>,
+    Extension(identity): Extension<Identity>,
+    jar: CookieJar,
+    query: Result<Query<Callback>, QueryRejection>,
+) -> Result<(CookieJar, Redirect), ApiError> {
+    let Some(github) = &auth.github else {
+        return Ok((jar, Redirect::to("/?login_error=failed")));
+    };
+    let anonymous = match identity {
+        Identity::Anonymous { uuid, .. } => Some(uuid),
+        Identity::None => None,
+        // Another tab has already completed login. Keep that session.
+        _ => return Ok((jar, Redirect::to("/"))),
+    };
+    // An old callback must neither use nor clear another tab's pending login.
+    let (query, pending) = match (query, auth.verify::<PendingLogin>(&jar, PENDING)) {
+        (Ok(Query(query)), Some(pending)) if pending.state == query.state => (query, pending),
+        _ => return Ok((jar, Redirect::to("/?login_error=expired"))),
+    };
+    let jar = jar.remove(Cookie::build(PENDING).path(PENDING_PATH));
+    let target = Url::parse(&pending.return_to)?;
+    if pending.anonymous != anonymous {
+        return Ok((jar, login_error(target, "expired")));
+    }
+    if query.error.as_deref() == Some("access_denied") {
+        return Ok((jar, Redirect::to(target.as_str())));
+    }
+    let Some(code) = query.code.filter(|code| !code.is_empty() && query.error.is_none()) else {
+        return Ok((jar, login_error(target, "failed")));
+    };
+    match finish_login(&auth, github, &conn, &pending, &code, jar.clone()).await {
+        Ok(jar) => Ok((jar, Redirect::to(target.as_str()))),
+        Err(err) => {
+            error!("Failed to complete GitHub login: {err}");
+            Ok((jar, login_error(target, "failed")))
+        }
+    }
 }
 
 async fn logout(
