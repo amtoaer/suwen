@@ -10,9 +10,10 @@ use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::Cookie;
 pub(crate) use schema::IdentityInfo;
 use sea_orm::ActiveValue::Set as ActiveSet;
+use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, Set, TransactionTrait};
 use serde::{Deserialize, Serialize};
-use suwen_entity::content_metadata;
+use suwen_entity::{content_metadata, like};
 use suwen_migration::Expr;
 
 use crate::auth::{Auth, Identity};
@@ -194,9 +195,9 @@ async fn get_likes(
         return Ok(ApiResponse::ok(false));
     };
     let metadata_id = get_metadata_id_for_slug(&slug, &conn).await?;
-    let exists = suwen_entity::like::Entity::find()
-        .filter(suwen_entity::like::Column::IdentityId.eq(identity_model.id))
-        .filter(suwen_entity::like::Column::ContentMetadataId.eq(metadata_id))
+    let exists = like::Entity::find()
+        .filter(like::Column::IdentityId.eq(identity_model.id))
+        .filter(like::Column::ContentMetadataId.eq(metadata_id))
         .count(&conn)
         .await?
         > 0;
@@ -245,23 +246,27 @@ async fn like_content(
     let txn = conn.begin().await?;
     let identity_id = identity.ensure_identity_id(&txn).await?;
     if request.like {
-        suwen_entity::like::Entity::insert(suwen_entity::like::ActiveModel {
+        like::Entity::insert(like::ActiveModel {
             identity_id: Set(identity_id),
             content_metadata_id: Set(metadata_id),
             ..Default::default()
         })
-        .on_conflict_do_nothing()
-        .exec(&txn)
+        .on_conflict(
+            OnConflict::columns([like::Column::IdentityId, like::Column::ContentMetadataId])
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec_without_returning(&txn)
         .await?;
     } else {
-        suwen_entity::like::Entity::delete_many()
-            .filter(suwen_entity::like::Column::IdentityId.eq(identity_id))
-            .filter(suwen_entity::like::Column::ContentMetadataId.eq(metadata_id))
+        like::Entity::delete_many()
+            .filter(like::Column::IdentityId.eq(identity_id))
+            .filter(like::Column::ContentMetadataId.eq(metadata_id))
             .exec(&txn)
             .await?;
     }
-    let like_count = suwen_entity::like::Entity::find()
-        .filter(suwen_entity::like::Column::ContentMetadataId.eq(metadata_id))
+    let like_count = like::Entity::find()
+        .filter(like::Column::ContentMetadataId.eq(metadata_id))
         .count(&txn)
         .await?;
     content_metadata::Entity::update_many()

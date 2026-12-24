@@ -7,7 +7,7 @@ use reqwest::{Client, RequestBuilder, redirect};
 use sea_orm::{ConnectionTrait, Database, EntityTrait, PaginatorTrait};
 use serde_json::{Value, json};
 use suwen_config::{Config, GitHubOAuth};
-use suwen_entity::{identity, user};
+use suwen_entity::{content_metadata, identity, like, user};
 use suwen_migration::{Migrator, MigratorTrait};
 use tokio::net::TcpListener;
 
@@ -192,6 +192,20 @@ async fn simultaneous_first_like_and_comment_share_one_identity() {
 }
 
 #[tokio::test]
+async fn repeated_likes_and_unlikes_are_idempotent() {
+    let site = Site::new(None).await;
+    site.login().await;
+    let like = |value| data(site.post(LIKES).json(&json!({"like": value})));
+    let (first, second) = tokio::join!(like(true), like(true));
+    assert_eq!((first, second), (json!(1), json!(1)));
+    assert_eq!(like(true).await, 1);
+    assert_eq!(like::Entity::find().count(&site.db).await.unwrap(), 1);
+    assert_eq!(like(false).await, 0);
+    assert_eq!(like(false).await, 0);
+    assert_eq!(data(site.get(LIKES)).await, false);
+}
+
+#[tokio::test]
 async fn registration_upgrades_comments_and_likes_in_place() {
     let site = Site::new(Some(123456789)).await;
     assert_eq!(data(site.get("/me")).await["isAnonymous"], true);
@@ -340,5 +354,39 @@ async fn upgrade_preserves_existing_site_and_anonymous_comments() -> anyhow::Res
     let comments = db::get_comments_by_slug(&conn, "legacy", None).await?;
     assert_eq!(comments[0].content, "legacy comment");
     assert_eq!(json!(comments[0].commenter)["isAnonymous"], true);
+    Ok(())
+}
+
+#[tokio::test]
+async fn like_migration_keeps_the_first_like_per_visitor_and_article_and_repairs_counts() -> anyhow::Result<()> {
+    let db = Database::connect("sqlite::memory:").await?;
+    Migrator::up(&db, Some(2)).await?;
+    db.execute_unprepared(
+        r#"INSERT INTO content_metadata (slug, content_hash, cover_images, tags, content_type, like_count)
+           VALUES ('a', 'a', '[]', '[]', 'article', 3),
+                  ('b', 'b', '[]', '[]', 'article', 0),
+                  ('c', 'c', '[]', '[]', 'article', 1);
+           INSERT INTO identity (uuid) VALUES (randomblob(16)), (randomblob(16));
+           INSERT INTO "like" (identity_id, content_metadata_id) VALUES (1,1), (1,1), (2,1), (1,2);"#,
+    )
+    .await?;
+    Migrator::up(&db, None).await?;
+    assert_eq!(like::Entity::find().count(&db).await?, 3);
+    assert!(like::Entity::find_by_id(1).one(&db).await?.is_some());
+    assert!(like::Entity::find_by_id(2).one(&db).await?.is_none());
+    for (id, expected) in [(1, 2), (2, 1), (3, 0)] {
+        assert_eq!(
+            content_metadata::Entity::find_by_id(id)
+                .one(&db)
+                .await?
+                .unwrap()
+                .like_count,
+            expected
+        );
+    }
+    let duplicate = r#"INSERT INTO "like" (identity_id, content_metadata_id) VALUES (1,1)"#;
+    assert!(db.execute_unprepared(duplicate).await.is_err());
+    Migrator::down(&db, Some(1)).await?;
+    db.execute_unprepared(duplicate).await?;
     Ok(())
 }
