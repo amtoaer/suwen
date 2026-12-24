@@ -156,6 +156,27 @@ test('the header keeps compact tabs at both avatar sizes', async ({ page }) => {
 	}
 });
 
+// Keep the real start and callback endpoints. Replace only the trip to GitHub.
+async function mockGitHubError(page: Page, path: string, error: string) {
+	await page.route(
+		'**/api/auth/github?*',
+		async (route) => {
+			expect(new URL(route.request().url()).searchParams.get('return_to')).toBe(path);
+			const start = await route.fetch({ maxRedirects: 0 });
+			const authorize = new URL(start.headers().location);
+			expect(authorize.origin).toBe('https://github.com');
+			const callback = new URL(authorize.searchParams.get('redirect_uri')!);
+			callback.searchParams.set('state', authorize.searchParams.get('state')!);
+			callback.searchParams.set('error', error);
+			await route.fulfill({
+				response: start,
+				headers: { ...start.headers(), location: callback.href }
+			});
+		},
+		{ times: 1 }
+	);
+}
+
 test('the account menu explains registration and returns to the current page on cancel', async ({
 	page
 }) => {
@@ -181,20 +202,7 @@ test('the account menu explains registration and returns to the current page on 
 	await page.locator('header').click();
 	await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
-	// Keep the real start and callback endpoints. Replace only the trip to GitHub.
-	await page.route('**/api/auth/github?*', async (route) => {
-		expect(new URL(route.request().url()).searchParams.get('return_to')).toBe(path);
-		const start = await route.fetch({ maxRedirects: 0 });
-		const authorize = new URL(start.headers().location);
-		expect(authorize.origin).toBe('https://github.com');
-		const callback = new URL(authorize.searchParams.get('redirect_uri')!);
-		callback.searchParams.set('state', authorize.searchParams.get('state')!);
-		callback.searchParams.set('error', 'access_denied');
-		await route.fulfill({
-			response: start,
-			headers: { ...start.headers(), location: callback.href }
-		});
-	});
+	await mockGitHubError(page, path, 'access_denied');
 	await trigger.click();
 	const callback = page.waitForResponse('**/api/auth/github/callback?*');
 	await login.click();
@@ -202,6 +210,56 @@ test('the account menu explains registration and returns to the current page on 
 	await expect(page).toHaveURL(path);
 	await expect(trigger).toHaveAccessibleName(name!);
 	await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+	await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('a GitHub error offers a retry on the original page including its anchor', async ({
+	page
+}) => {
+	const path = '/articles/first?from=a%26b#comments';
+	await page.setViewportSize({ width: 320, height: 640 });
+	await page.goto(path);
+	const editor = page.getByPlaceholder('写下你的评论');
+	await editor.fill('登录前写下的内容');
+	await mockGitHubError(page, path, 'temporarily_unavailable');
+	await page.getByRole('button', { name: /^账号菜单/ }).click();
+	await page.getByRole('button', { name: 'GitHub 登录' }).click();
+	const notice = page.getByRole('alert');
+	await expect(notice).toContainText('GitHub 登录失败');
+	await expect(notice).toBeInViewport({ ratio: 1 });
+	await expect(page).toHaveURL(path);
+	await expect(editor).toHaveValue('登录前写下的内容');
+	await mockGitHubError(page, path, 'access_denied');
+	await notice.getByRole('button', { name: '重新登录' }).click();
+	await expect(notice).toHaveCount(0);
+	await expect(page).toHaveURL(path);
+	await expect(editor).toHaveValue('登录前写下的内容');
+});
+
+test('an expired login shows a dismissible notice only once', async ({ page }) => {
+	await page.goto('/api/auth/github/callback?state=old&code=unused');
+	await expect(page.getByRole('alert')).toContainText('登录请求已失效');
+	await expect(page).toHaveURL('/');
+	await page.getByRole('button', { name: '关闭登录提示' }).click();
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await page.goto('/api/auth/github/callback?state=old');
+	await expect(page.getByRole('alert')).toBeVisible();
+	await page.getByText('素文札记').click();
+	await expect(page.locator('article h1')).toHaveText('素文札记');
+	await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('an old callback after another tab signed in keeps that account without a warning', async ({
+	page,
+	baseURL
+}) => {
+	await signIn(page, baseURL!);
+	await page.goto('/api/auth/github/callback?state=old&code=unused');
+	await expect(page).toHaveURL('/');
+	await expect(page.getByRole('button', { name: '账号菜单，linjiang' })).toBeVisible();
+	await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 async function signIn(page: Page, baseURL: string) {

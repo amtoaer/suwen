@@ -13,7 +13,7 @@ import {
 import { load, request } from '../lib/api';
 import { SiteContext, createSession } from '../lib/site';
 import type { Site } from '../lib/type';
-import AccountMenu from './AccountMenu';
+import AccountMenu, { LoginNotice } from './AccountMenu';
 import { Avatar, ResultView } from './Common';
 import Icon from './Icon';
 
@@ -167,6 +167,7 @@ function Page(props: ParentProps) {
 				role="progressbar"
 				aria-label="加载中"
 			/>
+			<LoginNotice />
 			<div class="mx-auto flex min-h-screen max-w-5xl flex-col">
 				<Header />
 				<main id="main" tabindex="-1" class="@container px-4 py-3 sm:px-8">

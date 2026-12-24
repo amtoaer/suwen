@@ -1,4 +1,5 @@
-import { createEffect, createSignal, Match, Show, Switch, useContext } from 'solid-js';
+import { useLocation, useSearchParams } from '@solidjs/router';
+import { createEffect, createSignal, Match, onSettled, Show, Switch, useContext } from 'solid-js';
 import { request } from '../lib/api';
 import { SiteContext } from '../lib/site';
 import { Avatar } from './Common';
@@ -9,6 +10,56 @@ function login() {
 	const { pathname, search, hash } = window.location;
 	const params = new URLSearchParams({ return_to: pathname + search + hash });
 	window.location.assign('/api/auth/github?' + params);
+}
+
+export function LoginNotice() {
+	const { site, me } = useContext(SiteContext);
+	const location = useLocation();
+	const [params, setParams] = useSearchParams();
+	const [message, setMessage] = createSignal('');
+	function dismiss() {
+		setMessage('');
+	}
+
+	createEffect(() => location.pathname, dismiss, { defer: true });
+
+	onSettled(() => {
+		const reason = params.login_error;
+		if (reason !== 'expired' && reason !== 'failed') return;
+		// Consume the notice once, preserving the page's other parameters and anchor.
+		setParams({ login_error: undefined }, { replace: true });
+		if (me()?.isAnonymous === false) return;
+		setMessage(reason === 'expired' ? '登录请求已失效' : 'GitHub 登录失败');
+	});
+
+	return (
+		<Show when={message()}>
+			<div
+				role="alert"
+				class="fixed top-[max(1rem,env(safe-area-inset-top))] left-1/2 z-50 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-gray-200 bg-white py-1 pr-1 pl-4 text-sm shadow-lg shadow-slate-900/10"
+			>
+				<Icon name="triangleAlert" class="size-[18px] text-accent" />
+				<span>{site.githubLoginEnabled ? message() : '本站暂未开启 GitHub 登录'}</span>
+				<Show when={site.githubLoginEnabled}>
+					<button
+						type="button"
+						class="min-h-10 shrink-0 rounded-md px-2 font-semibold text-accent hover:bg-red-50"
+						onClick={login}
+					>
+						重新登录
+					</button>
+				</Show>
+				<button
+					type="button"
+					class="flex size-10 shrink-0 items-center justify-center rounded-lg text-caption hover:bg-muted"
+					aria-label="关闭登录提示"
+					onClick={dismiss}
+				>
+					<Icon name="x" />
+				</button>
+			</div>
+		</Show>
+	);
 }
 
 export default function AccountMenu() {
